@@ -83,6 +83,8 @@ A) and then win a deal at level A with a qualifying finish type.
     uniformly at random from all cards except the four jokers and the two
     `2♥`s. Whoever holds that card leads the first trick. The lead doesn't
     have to include that card.
+- **Balanced deal** (house rule #11, optional): the deal is reshuffled
+  until it passes the balance check.
 - **Every later deal**: after dealing, tribute happens (see "Tribute &
   Anti-Tribute"), and the tribute outcome decides who leads the first trick.
 
@@ -566,6 +568,14 @@ want a different variant:
    returns can't be taken back. Everyone is told when a play is taken back. Not in the
    official rules; a convenience for friendly play (see
    `GAME_PAGE_V3_SPEC.md` §1).
+11. **Balanced deal (optional).** A table setting, **Random** (the default:
+   a plain shuffle) or **Balanced**. Balanced still shuffles at random but
+   reshuffles until **each team holds one wildcard** and the two teams'
+   **bomb counts differ by at most 1**, counting a bomb as 4 or more
+   *natural* cards of one rank (no wildcards; straight flushes and the
+   joker bomb don't count). Every deal that passes is equally likely.
+   Tribute and the first lead work as usual. Not in the official rules
+   (see `docs/BALANCED_DEAL_SPEC.md`).
 
 ### Variants and official provisions *not* used
 

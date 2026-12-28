@@ -32,7 +32,7 @@ pub(crate) mod test_util;
 // it here rather than reaching into the submodule path.
 pub use card::{Card, SeatId, Team};
 pub use combo::{Combo, Play};
-pub use deal::{DealResult, deal_hands};
+pub use deal::{DealMode, DealResult, deal_for};
 pub use error::ActionError;
 pub use level::Progress;
 pub use match_::{Action, ActionOutcome, DealEnd, Match};
@@ -49,7 +49,11 @@ pub use card::{Face, Rank, full_deck};
 #[cfg(test)]
 pub use combo::Bomb;
 #[cfg(test)]
+pub(crate) use deal::is_balanced;
+#[cfg(test)]
 pub use deal::{DealStart, Exchange};
+#[cfg(test)]
+pub(crate) use hand::PlayerHand;
 #[cfg(test)]
 pub use level::{DealSummary, resolve_deal};
 #[cfg(test)]

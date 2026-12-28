@@ -19,6 +19,7 @@
       "connected": false
     }
   ],
+  "deal_mode": "Random",
   "room": {
     "Lobby": {
       "ready": [

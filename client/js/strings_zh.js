@@ -81,6 +81,14 @@ export const ZH = {
   "lobby.declaring": "主打方",
   "lobby.declaringAria": "主打方",
   "lobby.declaringNone": "无 — 首局打2",
+  "lobby.dealMode": "发牌",
+  "lobby.dealModeAria": "发牌方式",
+  "lobby.dealRandom": "随机",
+  "lobby.dealBalanced": "均衡",
+  "lobby.dealInfoAria": "发牌方式说明",
+  "lobby.dealInfoSep": "：",
+  "lobby.dealInfoRandom": "普通洗牌。",
+  "lobby.dealInfoBalanced": "仍然随机洗牌，但会重新洗牌，直到：1）两队各有一张逢人配；2）两队的炸弹数相差不超过1。这里的炸弹指不含逢人配的四张及以上同点数的牌（同花顺和天王炸不计）。",
   "lobby.newMatch": "新比赛……",
   "lobby.newMatchAria": "确认开始新比赛",
   "lobby.startOverQuestion": "重新开始？级数将回到2，座位解锁。",
@@ -114,6 +122,7 @@ export const ZH = {
   "table.pennantAria": ({ level }) => `本局级牌 ${level}`,
   "table.lastTrick": "上一轮",
   "table.redeal": "重新发牌",
+  "table.balancedDeal": "均衡发牌",
   "table.redealConfirm": "放弃本局并返回大厅？级数保持本局开始前的状态。",
 
   // ---------- table.js: seat plates ----------

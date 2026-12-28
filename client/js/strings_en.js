@@ -90,6 +90,15 @@ export const EN = {
   "lobby.declaring": "Declaring",
   "lobby.declaringAria": "Declaring team",
   "lobby.declaringNone": "None — first deal at 2",
+  // Deal: Random / Balanced (BALANCED_DEAL_SPEC §5.2)
+  "lobby.dealMode": "Deal",
+  "lobby.dealModeAria": "Deal mode",
+  "lobby.dealRandom": "Random",
+  "lobby.dealBalanced": "Balanced",
+  "lobby.dealInfoAria": "About deal modes",
+  "lobby.dealInfoSep": ": ", // between the bold mode name and its explanation
+  "lobby.dealInfoRandom": "a normal shuffle.",
+  "lobby.dealInfoBalanced": "Still shuffled at random, but reshuffled until 1) each team has one wildcard 2) the two teams' bomb counts are within 1 of each other. Bombs here are 4 or more of a kind without wildcards (straight flushes and the joker bomb don't count).",
   "lobby.newMatch": "New match…",
   "lobby.newMatchAria": "Confirm new match",
   "lobby.startOverQuestion": "Start over? Levels go back to 2 and seats unlock.",
@@ -127,6 +136,7 @@ export const EN = {
   "table.pennantAria": ({ level }) => `Deal level ${level}`,
   "table.lastTrick": "Last trick", // header toggle and the center tag
   "table.redeal": "Redeal", // header button, confirm aria, confirm button
+  "table.balancedDeal": "Balanced deal", // header tag while the room deals Balanced
   "table.redealConfirm": "Throw away this deal and go back to the lobby? Levels stay as they were before it.",
 
   // ---------- table.js: seat plates ----------

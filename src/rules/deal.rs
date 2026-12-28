@@ -4,11 +4,38 @@ use rand::Rng;
 use rand::seq::SliceRandom;
 use serde::{Deserialize, Serialize};
 
+use std::collections::HashMap;
+
 use super::card::{Card, Rank, SeatId, Suit, Team, full_deck};
 use super::hand::PlayerHand;
+use super::ranking::{Level, is_wildcard};
 
 /// Cards per player: 108 / 4.
 const HAND_SIZE: usize = 27;
+
+/// Balanced mode reshuffles at most this often; about 1 shuffle in 3
+/// passes, so running out never happens in practice (BALANCED_DEAL_SPEC.md §2).
+const MAX_BALANCE_TRIES: usize = 1000;
+
+/// How a room's deals are shuffled (BALANCED_DEAL_SPEC.md). A room setting,
+/// changed in the lobby.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DealMode {
+    /// A plain uniform shuffle.
+    #[default]
+    Random,
+    /// Uniform shuffles, reshuffled until `is_balanced`.
+    Balanced,
+}
+
+/// Deals 27 cards to each seat, the way `mode` says. `level` is the deal's
+/// level (it decides which cards are the wildcards).
+pub fn deal_for(mode: DealMode, level: Level, rng: &mut impl Rng) -> [PlayerHand; 4] {
+    match mode {
+        DealMode::Random => deal_hands(rng),
+        DealMode::Balanced => deal_hands_balanced(level, rng),
+    }
+}
 
 /// Shuffles `full_deck()` and deals 27 cards to each seat.
 pub fn deal_hands(rng: &mut impl Rng) -> [PlayerHand; 4] {
@@ -21,6 +48,52 @@ pub fn deal_hands(rng: &mut impl Rng) -> [PlayerHand; 4] {
         let block = blocks.next().expect("108 cards make exactly 4 hands");
         PlayerHand::new(block.to_vec())
     })
+}
+
+/// Uniform shuffles until one `is_balanced`. Every balanced deal is equally
+/// likely. After `MAX_BALANCE_TRIES` shuffles the last one is used, balanced
+/// or not, so a deal can't hang (the chance of that is about 10^-171).
+fn deal_hands_balanced(level: Level, rng: &mut impl Rng) -> [PlayerHand; 4] {
+    let mut hands = deal_hands(rng);
+    for _ in 1..MAX_BALANCE_TRIES {
+        if is_balanced(&hands, level) {
+            break;
+        }
+        hands = deal_hands(rng);
+    }
+    hands
+}
+
+/// Balanced (BALANCED_DEAL_SPEC.md §2): each team holds exactly one of the
+/// two wildcards, and the teams' `bomb_count` totals differ by at most 1.
+pub(crate) fn is_balanced(hands: &[PlayerHand; 4], level: Level) -> bool {
+    let mut wildcards = [0usize; 2];
+    let mut bombs = [0usize; 2];
+    for seat in SeatId::ALL {
+        let hand = hands[seat.index()].cards();
+        let team = seat.team().index();
+        wildcards[team] += hand
+            .iter()
+            .filter(|&&card| is_wildcard(card, level))
+            .count();
+        bombs[team] += bomb_count(hand, level);
+    }
+    wildcards == [1, 1] && bombs[0].abs_diff(bombs[1]) <= 1
+}
+
+/// How many ranks the hand holds 4 or more natural cards of: the "bombs" of
+/// the balance check. Wildcards and jokers don't count, and a 5–8 card
+/// bomb is still one (BALANCED_DEAL_SPEC.md §2).
+pub(crate) fn bomb_count(hand: &[Card], level: Level) -> usize {
+    let mut per_rank: HashMap<Rank, usize> = HashMap::new();
+    for &card in hand {
+        if let Card::Standard { rank, .. } = card
+            && !is_wildcard(card, level)
+        {
+            *per_rank.entry(rank).or_default() += 1;
+        }
+    }
+    per_rank.values().filter(|&&n| n >= 4).count()
 }
 
 /// First deal of a match (GAME_RULES.md "Deal Start", engine equivalent): pick
@@ -169,6 +242,112 @@ mod tests {
         let mut deck = full_deck();
         deck.sort();
         assert_eq!(dealt, deck);
+    }
+
+    fn level(rank: Rank) -> Level {
+        Level(rank)
+    }
+
+    #[test]
+    fn bomb_count_counts_natural_four_of_a_kind_and_up_once_each() {
+        let five = level(Rank::Five);
+        assert_eq!(bomb_count(&cards("3S 3H 3D 4S 4H 9C"), five), 0);
+        assert_eq!(bomb_count(&cards("3S 3H 3D 3C"), five), 1);
+        assert_eq!(bomb_count(&cards("3S 3H 3D 3C 3S"), five), 1);
+        assert_eq!(bomb_count(&cards("3S 3S 3H 3H 3D 3D 3C 3C"), five), 1);
+        assert_eq!(bomb_count(&cards("3S 3H 3D 3C 9S 9H 9D 9C KS"), five), 2);
+    }
+
+    #[test]
+    fn bomb_count_ignores_wildcards_and_jokers() {
+        let five = level(Rank::Five);
+        // A 3 plus a wildcard (5♥ at level 5) isn't a bomb here.
+        assert_eq!(bomb_count(&cards("3S 3H 3D 5H"), five), 0);
+        // Three level cards plus the wildcard: still only 3 natural.
+        assert_eq!(bomb_count(&cards("5S 5D 5C 5H"), five), 0);
+        // Four non-heart level cards are a bomb like any other rank.
+        assert_eq!(bomb_count(&cards("5S 5D 5C 5S"), five), 1);
+        // At another level 5♥ is an ordinary card again.
+        assert_eq!(bomb_count(&cards("5S 5D 5C 5H"), level(Rank::Two)), 1);
+        assert_eq!(bomb_count(&cards("SJ SJ BJ BJ"), five), 0);
+    }
+
+    /// Four 27-card hands from per-seat "extras" padded with filler that
+    /// makes no bombs and no wildcards (level 2: filler avoids 2♥).
+    fn hands_with(extras: [&str; 4]) -> [PlayerHand; 4] {
+        // Three of each rank 3..K per seat at most: 11 ranks x 3 = 33 > 27.
+        let filler = [
+            "3S 3D 3C", "4S 4D 4C", "6S 6D 6C", "7S 7D 7C", "8S 8D 8C", "9S 9D 9C", "TS TD TC",
+            "JS JD JC", "QS QD QC",
+        ];
+        extras.map(|extra| {
+            let mut cs = cards(extra);
+            let pad = filler.iter().flat_map(|group| cards(group));
+            // Filler ranks also used in `extra` would make accidental bombs,
+            // so the tests below only put A, K, 5 and 2 in extras.
+            cs.extend(pad.take(HAND_SIZE - cs.len()));
+            PlayerHand::new(cs)
+        })
+    }
+
+    #[test]
+    fn is_balanced_needs_one_wildcard_per_team() {
+        let two = level(Rank::Two);
+        // Seats 0 and 2 are one team, 1 and 3 the other.
+        assert!(is_balanced(&hands_with(["2H", "2H", "", ""]), two));
+        assert!(is_balanced(&hands_with(["", "", "2H", "2H"]), two));
+        assert!(!is_balanced(&hands_with(["2H", "", "2H", ""]), two));
+        assert!(!is_balanced(&hands_with(["2H 2H", "", "", ""]), two));
+        assert!(!is_balanced(&hands_with(["2H", "", "", ""]), two));
+    }
+
+    #[test]
+    fn is_balanced_allows_a_team_bomb_gap_of_one() {
+        let two = level(Rank::Two);
+        let gap = |a: &str, b: &str| hands_with([&format!("2H {a}"), &format!("2H {b}"), "", ""]);
+        assert!(is_balanced(&gap("", ""), two));
+        assert!(is_balanced(&gap("AS AS AH AD", ""), two));
+        assert!(!is_balanced(&gap("AS AS AH AD KS KS KH KD", ""), two));
+        assert!(is_balanced(
+            &gap("AS AS AH AD KS KS KH KD", "5S 5S 5H 5D"),
+            two
+        ));
+    }
+
+    #[test]
+    fn balanced_deals_always_pass_and_use_the_whole_deck() {
+        let mut rng = StdRng::seed_from_u64(3);
+        let mut deck = full_deck();
+        deck.sort();
+        for _ in 0..300 {
+            let lv = level(Rank::Seven);
+            let hands = deal_for(DealMode::Balanced, lv, &mut rng);
+            assert!(is_balanced(&hands, lv));
+            let mut all: Vec<Card> = hands.iter().flat_map(|h| h.cards().to_vec()).collect();
+            assert!(hands.iter().all(|h| h.cards().len() == HAND_SIZE));
+            all.sort();
+            assert_eq!(all, deck);
+        }
+    }
+
+    #[test]
+    fn balanced_deals_are_deterministic_for_a_seed() {
+        let lv = level(Rank::Two);
+        let a = deal_for(DealMode::Balanced, lv, &mut StdRng::seed_from_u64(9));
+        let b = deal_for(DealMode::Balanced, lv, &mut StdRng::seed_from_u64(9));
+        assert_eq!(a, b);
+    }
+
+    /// About a third of plain shuffles are balanced (BALANCED_DEAL_SPEC.md
+    /// §2.1); a check that passes everything or nothing would show here.
+    #[test]
+    fn about_a_third_of_shuffles_are_balanced() {
+        let mut rng = StdRng::seed_from_u64(5);
+        let lv = level(Rank::Two);
+        let passed = (0..2000)
+            .filter(|_| is_balanced(&deal_hands(&mut rng), lv))
+            .count();
+        assert!((500..=800).contains(&passed), "{passed} of 2000 balanced");
     }
 
     #[test]

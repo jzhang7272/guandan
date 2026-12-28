@@ -165,8 +165,17 @@ function renderHeader(g, p, level, you) {
     // Redeal sits inline at the ribbon's right end (it's about the whole
     // deal). Last trick / Take back are about the trick, so they live in the
     // hand box (play.js) — user decision.
-    el("div", { class: "hdr-actions" }, reset),
+    el("div", { class: "hdr-actions" }, reset, renderDealTag()),
     resetConfirmOpen ? renderResetConfirm() : null);
+}
+
+// "Balanced deal" under Redeal while the room deals balanced hands
+// (BALANCED_DEAL_SPEC §5.1); its hover text is the lobby's explanation.
+// Random shows nothing.
+function renderDealTag() {
+  if (store.state?.deal_mode !== "Balanced") return null;
+  const what = t("lobby.dealBalanced") + t("lobby.dealInfoSep") + t("lobby.dealInfoBalanced");
+  return el("span", { class: "deal-tag", title: what }, t("table.balancedDeal"));
 }
 
 // ---------- Redeal (LOBBY_FLOW_SPEC §6.4; the button was "Reset deal…",

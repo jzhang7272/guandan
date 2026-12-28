@@ -614,11 +614,13 @@ body.debug-open .lobby-head { padding-left: calc(var(--lang-inset) - 12px); }
 
 /* Table settings (LOBBY_FLOW_SPEC §6.3): levels + declaring team. */
 .lobby-settings {
-  overflow: hidden;
+  /* Not overflow: hidden (the Deal ⓘ explanation may hang out of the
+     card), so the header band rounds its own top corners. */
   background: var(--cream);
   border: 1px solid var(--line);
   border-radius: 10px;
 }
+.lobby-settings > .sec-band { border-radius: 9px 9px 0 0; }
 .settings-body { padding: 10px 16px 12px; }
 .settings-team {
   display: flex;
@@ -646,6 +648,51 @@ body.debug-open .lobby-head { padding-left: calc(var(--lang-inset) - 12px); }
 .settings-declaring { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; margin-top: 6px; padding-left: 12px; }
 .settings-choice { display: inline-flex; align-items: center; gap: 6px; min-height: var(--tap); cursor: pointer; }
 .settings-choice input { width: 18px; height: 18px; margin: 0; }
+
+/* Deal: Random / Balanced, with the ⓘ explanation (BALANCED_DEAL_SPEC §5). */
+.settings-deal-label { display: inline-flex; align-items: center; gap: 6px; min-width: 7.5em; }
+.settings-deal-label .settings-team-name { min-width: 0; }
+.info-tip { position: relative; display: inline-flex; }
+.info-btn {
+  /* A small round "i"; the padding keeps a bigger tap area around it. */
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  font: italic 700 12px/1 Georgia, "Times New Roman", serif;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid #b9b2a0;
+  border-radius: 50%;
+}
+.info-btn:hover:not(:disabled),
+.info-tip.is-open .info-btn { color: var(--text); border-color: var(--accent); }
+.info-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: -12px;
+  z-index: 20;
+  display: none;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 48px));
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+.info-pop p { margin: 0; }
+.info-pop p + p { margin-top: 6px; }
+.info-tip:hover .info-pop,
+.info-btn:focus-visible + .info-pop,
+.info-tip.is-open .info-pop { display: block; }
 
 /* New match… and its inline confirm. */
 .lobby-actions {
@@ -793,6 +840,16 @@ body.debug-open .lobby-head { padding-left: calc(var(--lang-inset) - 12px); }
   width: calc(var(--hdr-redeal) - 8px);
 }
 .hdr-actions .reset-deal-btn { flex: 1; }
+/* "Balanced deal", under Redeal (BALANCED_DEAL_SPEC §5.1). */
+.hdr-actions { flex-direction: column; align-items: stretch; gap: 3px; }
+.deal-tag {
+  font-size: 11px;
+  line-height: 14px;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--muted);
+  cursor: help;
+}
 .reset-deal-btn { min-width: 0; min-height: 30px; padding: 2px 10px; font-size: 13px; color: var(--muted); }
 .reset-deal-btn[aria-expanded="true"] { background: var(--highlight); border-color: var(--gold); color: var(--text); }
 .reset-confirm {
@@ -1115,6 +1172,10 @@ body.debug-open .lobby-head { padding-left: calc(var(--lang-inset) - 12px); }
     grid-column: 1 / -1;
     justify-self: end;
     width: auto;
+    /* Phone: the tag sits left of Redeal on the row under the ribbon. */
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 10px;
     margin: 16px -44px 0 0;
   }
   .reset-deal-btn { min-height: 32px; padding: 2px 8px; font-size: 14px; }

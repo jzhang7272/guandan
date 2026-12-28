@@ -19,6 +19,7 @@
       "connected": true
     }
   ],
+  "deal_mode": "Random",
   "room": {
     "InGame": {
       "team_levels": [

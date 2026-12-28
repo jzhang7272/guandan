@@ -27,7 +27,7 @@ Joker, so team B wins 1-2 again (Five → Eight).
 - `client_return_tribute.json` — ReturnTribute: seat 1 returns 3♣.
 - `client_set_ready.json` — SetReady `true`.
 - `client_choose_seat.json` — ChooseSeat 3 (refused with `SeatsLocked` between deals).
-- `client_update_settings.json` — UpdateSettings: team A at Ace, team B at Eight, team B declaring (lobby only; `declaring: null` is allowed only while seats are unlocked).
+- `client_update_settings.json` — UpdateSettings: team A at Ace, team B at Eight, team B declaring, Balanced deals (lobby only; `declaring: null` is allowed only while seats are unlocked; `deal_mode` missing or null keeps the room's mode, BALANCED_DEAL_SPEC.md §4).
 - `client_new_match.json` — NewMatch: throw the match away (lobby only).
 - `client_reset_deal.json` — ResetDeal: abandon this deal, back to the lobby as it was before it (in a deal only).
 - `client_classify.json` — Classify (request 7) seat 3's 9-9-9 + 5♥-5♥: "what could these cards be played as?" (HAND_LAYOUT_SPEC.md §3.5).
@@ -52,7 +52,7 @@ the most recent deal, or null).
 
 - `state_lobby.json` — A fresh lobby (levels 2/2, nobody declaring, unlocked, `last_deal: null`) seen by seat 0: three seated, seat 3 empty, seats 0 and 2 ready — the viewer's own seat is ready (§4 example).
 - `state_lobby_not_ready.json` — The same lobby seen by seat 1, whose seat is not ready.
-- `state_lobby_between_deals.json` — LOBBY_FLOW_SPEC.md §7: team A declared at Ace and lost; team B won 1-3 (`order: [1, 2, 3, 0]`, Six → Eight) and declares; team A stays at Ace with `a_attempts: [1, 0]`. Seats locked; seats 0 and 3 ready; final trick = Josey's pair of 7s, Robin's pair of Ks. Seen by seat 0.
+- `state_lobby_between_deals.json` — LOBBY_FLOW_SPEC.md §7: team A declared at Ace and lost; team B won 1-3 (`order: [1, 2, 3, 0]`, Six → Eight) and declares; team A stays at Ace with `a_attempts: [1, 0]`. Seats locked; seats 0 and 3 ready; final trick = Josey's pair of 7s, Robin's pair of Ks. The room deals Balanced (`deal_mode: "Balanced"`). Seen by seat 0.
 - `state_lobby_dropped_to_two.json` — Team A (declaring at Ace, 2 failed attempts) loses 1-4: third failure, `dropped_to_two: "A"`, team B Nine → Ten and declares. Seats locked; Robin is offline but keeps the seat. Seen by seat 0.
 - `state_lobby_match_won.json` — Team A won the match at level A with a 1-3 (`last_deal.summary.match_winner: "A"`); the table is fresh again (`progress` 2/2, nobody declaring, `seats_locked: false`). Final trick ends with Sam's Big Joker. Seen by seat 3.
 
@@ -65,7 +65,7 @@ the most recent deal, or null).
 ## Server → client: playing
 
 - `state_playing.json` — Deal 2 seen by seat 2 (19 cards): seat 1 led a pair of 9s, seat 2 passed, seat 3's turn; `last_trick` = two straights won by seat 1; `deal_start` = Tribute with both exchanges (§4 example).
-- `state_playing_your_turn.json` — The same moment seen by seat 3, whose turn it is, facing a non-empty trick.
+- `state_playing_your_turn.json` — The same moment seen by seat 3, whose turn it is, facing a non-empty trick. The room deals Balanced (the header shows "Balanced deal").
 - `state_playing_lead_jiefeng.json` — Later in deal 2, seen by seat 3: seat 1 went out on a winning tube (`finish_order: [1]`), so seat 3 leads an empty trick by 接风 (`last_trick.next_leader` 3 ≠ `winner` 1).
 - `state_playing_first_deal.json` — First deal of a match (level Two, `declaring: null`, `deal_start` = FirstDeal with 8♦ revealed, seat 2 led); seen by seat 0, whose turn it is, facing pair 6s then pair Js; `last_trick: null`.
 - `state_playing_anti_tribute.json` — Deal 3 (level Eight): tribute cancelled because payers 0 and 2 each hold a Big Joker, `deal_start` = AntiTribute, seat 1 led a triple; seen by seat 0.

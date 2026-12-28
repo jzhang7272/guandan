@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::rules::{
-    ActionError, Card, Combo, DealEnd, Level, MatchView, Play, Progress, SeatId, Team,
+    ActionError, Card, Combo, DealEnd, DealMode, Level, MatchView, Play, Progress, SeatId, Team,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +44,10 @@ pub enum ClientMessage {
     UpdateSettings {
         team_levels: [Level; 2],
         declaring: Option<Team>,
+        /// Missing or null = keep the room's current mode, so a page from
+        /// before this field existed can't reset it (BALANCED_DEAL_SPEC.md §4).
+        #[serde(default)]
+        deal_mode: Option<DealMode>,
     },
     /// Throw the match away: levels back to 2, seats unlocked.
     NewMatch,
@@ -143,6 +147,9 @@ pub enum SessionError {
 pub struct RedactedState {
     pub your_seat: SeatId,
     pub seats: [SeatInfo; 4],
+    /// The room's deal setting, shown in the lobby and the game
+    /// (BALANCED_DEAL_SPEC.md §5).
+    pub deal_mode: DealMode,
     pub room: RoomView,
 }
 
@@ -233,6 +240,7 @@ mod tests {
         };
         let message = ServerMessage::State(Box::new(RedactedState {
             your_seat: seat(0),
+            deal_mode: DealMode::Random,
             seats: [
                 SeatInfo {
                     display_name: Some("Josey".to_string()),
@@ -262,6 +270,7 @@ mod tests {
                     {"display_name": null, "connected": false},
                     {"display_name": null, "connected": false}
                 ],
+                "deal_mode": "Random",
                 "room": {"Lobby": {
                     "ready": [true, false, false, false],
                     "progress": {

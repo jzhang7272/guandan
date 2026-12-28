@@ -4,5 +4,6 @@
     "Ace",
     "Eight"
   ],
-  "declaring": "B"
+  "declaring": "B",
+  "deal_mode": "Balanced"
 }

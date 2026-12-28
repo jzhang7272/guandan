@@ -19,6 +19,7 @@
       "connected": true
     }
   ],
+  "deal_mode": "Balanced",
   "room": {
     "InGame": {
       "team_levels": [

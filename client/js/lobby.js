@@ -8,7 +8,8 @@
 // content.
 //
 // Local UI state: store.confirmNewMatch — the inline "Start over?" confirm
-// is open; store.inviteCopied — the invite line's Copy link feedback.
+// is open; store.inviteCopied — the invite line's Copy link feedback;
+// dealInfoOpen (below) — the Deal ⓘ explanation was opened by a tap.
 import { el } from "./dom.js";
 import { store, update } from "./store.js";
 import { join, reclaim, send, rejectedText } from "./net.js";
@@ -254,14 +255,15 @@ function renderReadyCard(s, lobby) {
 // the whole settings at once; the server validates (e.g. "nobody declaring"
 // once seats are locked) and un-readies everyone.
 function renderSettings(lobby) {
+  const dealMode = store.state?.deal_mode === "Balanced" ? "Balanced" : "Random";
   const progress = lobby.progress || {};
   const levels = progress.team_levels || ["Two", "Two"];
   const declaring = progress.declaring ?? null;
   const attempts = progress.a_attempts || [0, 0];
   const locked = !!lobby.seats_locked;
 
-  const sendSettings = (teamLevels, decl) =>
-    send({ type: "UpdateSettings", team_levels: teamLevels, declaring: decl });
+  const sendSettings = (teamLevels, decl, mode = dealMode) =>
+    send({ type: "UpdateSettings", team_levels: teamLevels, declaring: decl, deal_mode: mode });
 
   const teamRow = (team) => {
     const i = team === "A" ? 0 : 1;
@@ -307,7 +309,76 @@ function renderSettings(lobby) {
       teamRow("A"),
       teamRow("B"),
       el("div", { class: "settings-declaring", role: "radiogroup", "aria-label": t("lobby.declaringAria") },
-        el("strong", { class: "settings-team-name" }, t("lobby.declaring")), radios)));
+        el("strong", { class: "settings-team-name" }, t("lobby.declaring")), radios),
+      renderDealRow(dealMode, (mode) => sendSettings([...levels], declaring, mode))));
+}
+
+// ---------- Deal: Random / Balanced (BALANCED_DEAL_SPEC §5) ----------
+
+const DEAL_MODES = [["Random", "lobby.dealRandom"], ["Balanced", "lobby.dealBalanced"]];
+
+function renderDealRow(dealMode, choose) {
+  const radios = DEAL_MODES.map(([value, key]) => {
+    const id = `deal-${value.toLowerCase()}`; // focus survives re-renders by id
+    return el("label", { class: "settings-choice", for: id },
+      el("input", {
+        id,
+        type: "radio",
+        name: "deal-mode",
+        checked: dealMode === value,
+        onChange: () => choose(value),
+      }),
+      t(key));
+  });
+  return el("div", { class: "settings-declaring settings-deal", role: "radiogroup", "aria-label": t("lobby.dealModeAria") },
+    el("span", { class: "settings-deal-label" },
+      el("strong", { class: "settings-team-name" }, t("lobby.dealMode")),
+      renderDealInfo()),
+    radios);
+}
+
+// The ⓘ explanation. Hover and keyboard focus show it (CSS); a tap toggles
+// it (phones have no hover), and a tap elsewhere or Esc closes it. Kept in
+// a module variable so lobby re-renders don't close it.
+let dealInfoOpen = false;
+let dealInfoListening = false;
+
+function setDealInfo(open) {
+  if (dealInfoOpen === open) return;
+  dealInfoOpen = open;
+  update();
+}
+
+function listenForDealInfoClose() {
+  if (dealInfoListening) return;
+  dealInfoListening = true;
+  document.addEventListener("click", (ev) => {
+    if (dealInfoOpen && !ev.target.closest?.(".info-tip")) setDealInfo(false);
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") setDealInfo(false);
+  });
+}
+
+// "Random: a normal shuffle." with the mode name in bold.
+const dealInfoLine = (nameKey, textKey) =>
+  el("p", {}, el("strong", {}, t(nameKey)), t("lobby.dealInfoSep"), t(textKey));
+
+export function renderDealInfo() {
+  listenForDealInfoClose();
+  return el("span", { class: `info-tip${dealInfoOpen ? " is-open" : ""}` },
+    el("button", {
+      type: "button",
+      id: "deal-info-btn",
+      class: "info-btn",
+      "aria-label": t("lobby.dealInfoAria"),
+      "aria-describedby": "deal-info",
+      "aria-expanded": dealInfoOpen ? "true" : "false",
+      onClick: () => setDealInfo(!dealInfoOpen),
+    }, "i"),
+    el("span", { class: "info-pop", id: "deal-info", role: "tooltip" },
+      dealInfoLine("lobby.dealRandom", "lobby.dealInfoRandom"),
+      dealInfoLine("lobby.dealBalanced", "lobby.dealInfoBalanced")));
 }
 
 // ---------- New match (LOBBY_FLOW_SPEC §6.3) ----------

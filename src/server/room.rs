@@ -19,8 +19,8 @@ use super::protocol::{
     SessionError,
 };
 use crate::rules::{
-    Action, ActionError, ActionOutcome, Card, DealEnd, DealResult, Level, Match, Progress, SeatId,
-    Team, deal_hands, readings, view_for,
+    Action, ActionError, ActionOutcome, Card, DealEnd, DealMode, DealResult, Level, Match,
+    Progress, SeatId, Team, deal_for, readings, view_for,
 };
 
 /// Longest allowed display name, in characters, after trimming (§6).
@@ -53,6 +53,9 @@ pub struct Room {
     connection_seat: HashMap<ConnectionId, SeatId>,
     /// The match between deals: what the next deal starts from.
     table: Table,
+    /// How deals are shuffled. A room setting, not part of `table`: it
+    /// survives New match (BALANCED_DEAL_SPEC.md §3).
+    deal_mode: DealMode,
     phase: RoomPhase,
     /// When the room closes: armed whenever no seat has a live connection
     /// (including right after creation), cleared by any successful `Join`
@@ -122,6 +125,7 @@ impl Room {
             connections: HashMap::new(),
             connection_seat: HashMap::new(),
             table: Table::default(),
+            deal_mode: DealMode::default(),
             phase: RoomPhase::Lobby(Lobby::default()),
             close_at: None,
             rng,
@@ -212,7 +216,8 @@ impl Room {
             ClientMessage::UpdateSettings {
                 team_levels,
                 declaring,
-            } => self.update_settings(id, team_levels, declaring),
+                deal_mode,
+            } => self.update_settings(id, team_levels, declaring, deal_mode),
             ClientMessage::NewMatch => self.new_match(id),
             ClientMessage::ResetDeal => self.reset_deal(id),
             ClientMessage::Classify { request_id, cards } => self.classify(id, request_id, &cards),
@@ -455,6 +460,7 @@ impl Room {
         id: ConnectionId,
         team_levels: [Level; 2],
         declaring: Option<Team>,
+        deal_mode: Option<DealMode>,
     ) {
         let RoomPhase::Lobby(lobby) = &mut self.phase else {
             self.reject(id, SessionError::NotInLobby);
@@ -467,6 +473,9 @@ impl Room {
             return;
         }
         self.table.progress = self.table.progress.with_settings(team_levels, declaring);
+        if let Some(mode) = deal_mode {
+            self.deal_mode = mode;
+        }
         lobby.ready = [false; 4];
         self.broadcast();
     }
@@ -493,7 +502,8 @@ impl Room {
         let all_seated = self.seats.iter().all(|slot| slot.session_token.is_some());
         if all_seated && lobby.ready.iter().all(|&ready| ready) {
             tracing::info!("all 4 players are ready: starting a deal");
-            let hands = deal_hands(&mut self.rng);
+            let level = self.table.progress.deal_level();
+            let hands = deal_for(self.deal_mode, level, &mut self.rng);
             let m = Match::from_deal(
                 self.table.progress.clone(),
                 self.table.last_result.clone(),
@@ -671,6 +681,7 @@ impl Room {
         ServerMessage::State(Box::new(RedactedState {
             your_seat,
             seats,
+            deal_mode: self.deal_mode,
             room,
         }))
     }
@@ -690,8 +701,8 @@ mod tests {
     use super::*;
     use crate::rules::test_util::{cards, hand};
     use crate::rules::{
-        Bomb, Card, CardCount, Combo, DealStart, GameState, MatchView, PhaseView, Play, Rank,
-        TrickEntry, full_deck,
+        Bomb, Card, CardCount, Combo, DealStart, GameState, MatchView, PhaseView, Play, PlayerHand,
+        Rank, TrickEntry, full_deck, is_balanced,
     };
     use rand::SeedableRng;
     use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -887,6 +898,7 @@ mod tests {
         ClientMessage::UpdateSettings {
             team_levels: levels.map(Level),
             declaring,
+            deal_mode: None,
         }
     }
 
@@ -2352,6 +2364,82 @@ mod tests {
         let state = clients[1].last_state();
         assert_eq!(names(&state), [Some("A"), Some("B"), Some("C"), None]);
         assert_eq!(state.room, fresh_lobby([false; 4]));
+        h.finish().await;
+    }
+
+    fn set_deal_mode(mode: DealMode) -> ClientMessage {
+        ClientMessage::UpdateSettings {
+            team_levels: [Level(Rank::Seven), Level(Rank::Two)],
+            declaring: Some(Team::A),
+            deal_mode: Some(mode),
+        }
+    }
+
+    /// BALANCED_DEAL_SPEC.md §3: the deal mode is a room setting. Changing
+    /// it un-readies everyone; a settings change without it keeps it; New
+    /// match keeps it.
+    #[tokio::test(start_paused = true)]
+    async fn the_deal_mode_is_a_room_setting() {
+        let mut h = Harness::start();
+        let (mut a, _, _) = h.join("A").await;
+        let (mut b, _, _) = h.join("B").await;
+        assert_eq!(a.last_state().deal_mode, DealMode::Random);
+        h.send(&a, ready(true));
+        settle().await;
+
+        h.send(&b, set_deal_mode(DealMode::Balanced));
+        settle().await;
+        for client in [&mut a, &mut b] {
+            let state = client.last_state();
+            assert_eq!(state.deal_mode, DealMode::Balanced);
+            assert_eq!(lobby(&state).ready, [false; 4]);
+        }
+
+        // An older page's UpdateSettings (no deal_mode) leaves it alone.
+        h.send(&a, update_settings([Rank::Nine, Rank::Two], Some(Team::A)));
+        settle().await;
+        let state = b.last_state();
+        assert_eq!(lobby(&state).progress.team_levels[0], Level(Rank::Nine));
+        assert_eq!(state.deal_mode, DealMode::Balanced);
+
+        h.send(&a, ClientMessage::NewMatch);
+        settle().await;
+        assert_eq!(b.last_state().deal_mode, DealMode::Balanced);
+
+        h.send(&b, set_deal_mode(DealMode::Random));
+        settle().await;
+        assert_eq!(a.last_state().deal_mode, DealMode::Random);
+        h.finish().await;
+    }
+
+    /// A Balanced room's deals pass the balance check at the deal's level,
+    /// the game shows the mode, and Redeal keeps it.
+    #[tokio::test(start_paused = true)]
+    async fn a_balanced_room_deals_balanced_hands() {
+        let mut h = Harness::start();
+        let mut clients = four_in_a_fresh_lobby(&mut h).await;
+        h.send(&clients[0], set_deal_mode(DealMode::Balanced));
+        settle().await;
+
+        for _ in 0..5 {
+            all_ready(&h, &mut clients).await;
+            let hands: [PlayerHand; 4] = std::array::from_fn(|i| {
+                let state = clients[i].last_state();
+                assert_eq!(state.deal_mode, DealMode::Balanced);
+                let PhaseView::Playing { your_hand, .. } = &match_view(&state).phase else {
+                    panic!("expected Playing");
+                };
+                PlayerHand::new(your_hand.clone())
+            });
+            // Team A declares at Seven: the wildcards are the two 7♥.
+            assert!(is_balanced(&hands, Level(Rank::Seven)));
+
+            h.send(&clients[0], ClientMessage::ResetDeal);
+            settle().await;
+            for client in &mut clients {
+                assert_eq!(client.last_state().deal_mode, DealMode::Balanced);
+            }
+        }
         h.finish().await;
     }
 

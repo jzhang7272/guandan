@@ -46,6 +46,8 @@ import {
 } from "./js/hand.js";
 import { store } from "./js/store.js";
 import { lastDealSummary } from "./js/results.js";
+import { renderLobby } from "./js/lobby.js";
+import { renderGame } from "./js/table.js";
 import { parseRoomCode, codeFromInput, routeFromPath, inviteLink, CODE_LENGTH } from "./js/home.js";
 
 // Every fixture in fixtures/ (see fixtures/README.md). All are scanned for
@@ -1139,6 +1141,63 @@ async function checkLastDealFixtures() {
   setLang("en", { save: false });
 }
 
+// The Deal setting (BALANCED_DEAL_SPEC §5): the lobby's Random / Balanced
+// row and ⓘ, and the game header's "Balanced deal" tag.
+async function checkDealMode() {
+  const load = async (name) =>
+    (await fetch(new URL(`../fixtures/${name}.json`, document.baseURI), { cache: "no-store" })).json();
+  const saved = store.state;
+  try {
+    setLang("en", { save: false });
+    store.state = await load("state_lobby_between_deals"); // Balanced
+    let lobby = renderLobby();
+    eq(lobby.querySelector("#deal-balanced")?.checked, true, "lobby: Balanced room → Balanced checked");
+    eq(lobby.querySelector("#deal-random")?.checked, false, "lobby: Balanced room → Random not checked");
+    eq(lobby.querySelector(".settings-deal .settings-team-name")?.textContent, "Deal", "lobby: Deal label");
+    const pop = lobby.querySelector("#deal-info")?.textContent ?? "";
+    ok(pop.startsWith("Random: a normal shuffle.") && pop.includes("Balanced: Still shuffled at random, but reshuffled until 1) each team"),
+      `lobby: ⓘ explains both modes → ${JSON.stringify(pop.slice(0, 60))}`);
+    eq(lobby.querySelector(".info-btn")?.getAttribute("aria-describedby"), "deal-info", "lobby: ⓘ describes itself by the explanation");
+
+    // Picking Random sends the whole settings with deal_mode.
+    const before = store.log.length;
+    lobby.querySelector("#deal-random").dispatchEvent(new Event("change"));
+    const out = store.log.slice(before).map((l) => l.msg).filter((m) => m?.type === "UpdateSettings");
+    eq(out, [{ type: "UpdateSettings", team_levels: ["Ace", "Eight"], declaring: "B", deal_mode: "Random" }],
+      "lobby: choosing Random sends UpdateSettings with the current levels");
+    // Changing a level keeps the current mode in the message.
+    const lvl = lobby.querySelector("#level-a");
+    lvl.value = "King";
+    lvl.dispatchEvent(new Event("change"));
+    eq(store.log.at(-1)?.msg?.deal_mode, "Balanced", "lobby: a level change sends the current deal mode");
+
+    store.state = await load("state_lobby");
+    eq(renderLobby().querySelector("#deal-random")?.checked, true, "lobby: Random room → Random checked");
+
+    setLang("zh", { save: false });
+    store.state = await load("state_lobby_between_deals");
+    lobby = renderLobby();
+    eq(lobby.querySelector(".settings-deal .settings-team-name")?.textContent, "发牌", "zh lobby: Deal label");
+    ok((lobby.querySelector("#deal-info")?.textContent ?? "").startsWith("随机：普通洗牌。"), "zh lobby: ⓘ text");
+    setLang("en", { save: false });
+
+    // Game header: the tag only in a Balanced room.
+    const tagOf = (msg) => {
+      store.state = msg;
+      return renderGame().querySelector(".deal-tag");
+    };
+    const balanced = tagOf(await load("state_playing_your_turn"));
+    eq(balanced?.textContent, "Balanced deal", "game: Balanced room shows the tag");
+    ok(balanced?.title.startsWith("Balanced: Still shuffled"), "game: the tag's hover text explains it");
+    eq(tagOf(await load("state_playing")), null, "game: Random room shows no tag");
+    setLang("zh", { save: false });
+    eq(tagOf(await load("state_playing_your_turn"))?.textContent, "均衡发牌", "zh game: tag");
+  } finally {
+    setLang("en", { save: false });
+    store.state = saved;
+  }
+}
+
 // ---------- report ----------
 function report() {
   const summary = document.getElementById("summary");
@@ -1159,7 +1218,7 @@ function report() {
 }
 
 gallery();
-checkFixtures().then(checkFixturesZh).then(checkClassifiedFixture).then(checkLastDealFixtures).catch((e) => failures.push(`fixture scan crashed: ${e.stack || e}`)).finally(report);
+checkFixtures().then(checkFixturesZh).then(checkClassifiedFixture).then(checkLastDealFixtures).then(checkDealMode).catch((e) => failures.push(`fixture scan crashed: ${e.stack || e}`)).finally(report);
 </script>
 </body>
 </html>

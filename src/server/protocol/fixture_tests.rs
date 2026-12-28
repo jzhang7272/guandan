@@ -27,9 +27,9 @@ use super::{
 };
 use crate::rules::test_util::{cards, hand};
 use crate::rules::{
-    ActionError, Bomb, Card, CardCount, Combo, CompletedTrick, DealEnd, DealResult, DealStart,
-    DealSummary, DutyView, Exchange, Face, Level, MatchView, PhaseView, Play, Progress, Rank,
-    SeatId, Team, TributeTask, TrickEntry, face_value, full_deck, is_level_card, is_wildcard,
+    ActionError, Bomb, Card, CardCount, Combo, CompletedTrick, DealEnd, DealMode, DealResult,
+    DealStart, DealSummary, DutyView, Exchange, Face, Level, MatchView, PhaseView, Play, Progress,
+    Rank, SeatId, Team, TributeTask, TrickEntry, face_value, full_deck, is_level_card, is_wildcard,
     natural_value, readings, resolve_deal,
 };
 
@@ -96,8 +96,18 @@ fn state(your_seat: u8, seats: [SeatInfo; 4], room: RoomView) -> ServerMessage {
     ServerMessage::State(Box::new(RedactedState {
         your_seat: seat(your_seat),
         seats,
+        deal_mode: DealMode::Random,
         room,
     }))
+}
+
+/// The same `State` in a room set to Balanced deals (BALANCED_DEAL_SPEC.md).
+fn balanced(message: ServerMessage) -> ServerMessage {
+    let ServerMessage::State(mut state) = message else {
+        panic!("balanced() takes a State");
+    };
+    state.deal_mode = DealMode::Balanced;
+    ServerMessage::State(state)
 }
 
 /// An in-game `State` with every seat taken.
@@ -992,6 +1002,7 @@ fn fixtures() -> Vec<(&'static str, Message)> {
             Client(ClientMessage::UpdateSettings {
                 team_levels: [level(Rank::Ace), level(Rank::Eight)],
                 declaring: Some(Team::B),
+                deal_mode: Some(DealMode::Balanced),
             }),
         ),
         ("client_new_match", Client(ClientMessage::NewMatch)),
@@ -1015,7 +1026,7 @@ fn fixtures() -> Vec<(&'static str, Message)> {
         ("state_lobby_not_ready", Server(lobby(1))),
         (
             "state_lobby_between_deals",
-            Server(state_lobby_between_deals()),
+            Server(balanced(state_lobby_between_deals())),
         ),
         (
             "state_lobby_dropped_to_two",
@@ -1026,7 +1037,10 @@ fn fixtures() -> Vec<(&'static str, Message)> {
         ("state_tribute_pay", Server(state_tribute_pay())),
         ("state_tribute_waiting", Server(state_tribute_waiting())),
         ("state_playing", Server(state_playing())),
-        ("state_playing_your_turn", Server(state_playing_your_turn())),
+        (
+            "state_playing_your_turn",
+            Server(balanced(state_playing_your_turn())),
+        ),
         (
             "state_playing_lead_jiefeng",
             Server(state_playing_lead_jiefeng()),
