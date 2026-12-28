@@ -1,4 +1,4 @@
-// Your hand + action bar during Playing, reading picker (UI_SPEC §3.4, §3.5).
+// Your hand + action buttons during Playing, reading picker (UI_SPEC §3.4, §3.5).
 //
 // Server actions: Play (Play button, reading picker), Pass and TakeBack
 // (GAME_PAGE_V3_SPEC §1: undo your last play or pass until the next player
@@ -31,7 +31,7 @@ function clearSelection() {
   update();
 }
 
-// ---------- §3.4 your hand & action bar ----------
+// ---------- §3.4 your hand & action buttons ----------
 
 export function renderPlayControls() {
   const s = store.state;
@@ -63,52 +63,60 @@ export function renderPlayControls() {
     if (canTakeBack) send({ type: "TakeBack" });
   };
 
-  let status;
+  // No visible status bar: whose turn it is shows on the table (TURN badge)
+  // and as the gold glow on this panel (is-your-turn). Screen readers still
+  // get it as a polite live line.
+  let statusText;
+  if (hand.length === 0) statusText = t("play.out");
+  else if (yourTurn) statusText = trickEmpty ? t("play.yourLead") : t("play.yourTurn");
+  else statusText = t("play.waitingFor", { name: seatName(s.seats, p.turn) });
+  const srStatus = el("span", { class: "sr-only", role: "status" }, statusText);
+
+  const lastTrickBtn = p.last_trick
+    ? el("button", {
+      type: "button",
+      class: `last-trick-toggle${store.showLastTrick ? " is-on" : ""}`,
+      "aria-pressed": store.showLastTrick ? "true" : "false",
+      onClick: () => { store.showLastTrick = !store.showLastTrick; update(); },
+    }, t("table.lastTrick"))
+    : null;
+  const takeBackBtn = el("button", {
+    type: "button",
+    class: "take-back-btn",
+    disabled: !canTakeBack,
+    title: t("play.takeBackTitle"),
+    onClick: onTakeBack,
+  }, t("play.takeBack"));
+
+  // You're out: no hand, no Play / Pass. One line saying so (+ Last trick);
+  // Take back stays on the right, since it can undo the play that took you
+  // out until the next player acts.
   if (hand.length === 0) {
-    status = el("span", { class: "play-status" }, t("play.out"));
-  } else if (yourTurn) {
-    status = el("span", { class: "play-status is-turn" }, trickEmpty ? t("play.yourLead") : t("play.yourTurn"));
-  } else {
-    status = el("span", { class: "play-status" }, t("play.waitingFor", { name: seatName(s.seats, p.turn) }));
+    return el("section", { class: "play-controls is-out" },
+      el("div", { class: "out-row" },
+        el("span", { class: "out-note" }, t("play.out")),
+        lastTrickBtn),
+      el("div", { class: "side-actions" }, takeBackBtn));
   }
 
   // Stacks + groups; tapping toggles store.selected (multi-select). Your
   // name, count and TURN are on your plate under the felt (table.js).
-  const row = hand.length > 0 ? renderHand() : null;
+  // Deselect, the selected count and Last trick join hand.js's top row
+  // (Group / Ungroup / Clear groups).
+  const row = renderHand();
+  const toolbar = row.querySelector(".hand-toolbar");
+  toolbar.append(el("button", { type: "button", disabled: picked.length === 0, onClick: clearSelection }, t("play.clear")));
+  if (picked.length > 0) toolbar.append(el("span", { class: "play-picked" }, t("play.selected", { n: picked.length })));
+  if (lastTrickBtn) toolbar.append(lastTrickBtn);
 
-  const bar = el("div", { class: "play-actions" },
-    status,
-    picked.length > 0 ? el("span", { class: "play-picked muted" }, t("play.selected", { n: picked.length })) : null,
-    el("div", { class: "play-buttons" },
-      el("button", { type: "button", disabled: picked.length === 0, onClick: clearSelection }, t("play.clear")),
-      el("button", { type: "button", disabled: !canPass, onClick: onPass }, t("play.pass")),
-      el("button", { type: "button", class: "primary", disabled: !canPlay, onClick: onPlay }, t("play.play")),
-    ),
+  // Play / Pass / Take back, stacked on the right (a bottom bar on phones).
+  const side = el("div", { class: "side-actions" },
+    el("button", { type: "button", class: "primary", disabled: !canPlay, onClick: onPlay }, t("play.play")),
+    el("button", { type: "button", disabled: !canPass, onClick: onPass }, t("play.pass")),
+    takeBackBtn,
   );
 
-  // Trick buttons (about the current trick, not the deal): top right of the
-  // hand box, on the same line as Group / Ungroup / Clear groups. Once you're
-  // out there's no hand (so no toolbar) and the box is just the action bar:
-  // then they get their own right-aligned row above it (is-own-row), so
-  // they don't sit on top of Deselect / Pass / Play.
-  const trickActions = el("div", { class: row ? "trick-actions" : "trick-actions is-own-row" },
-    el("button", {
-      type: "button",
-      class: "take-back-btn",
-      disabled: !canTakeBack,
-      title: t("play.takeBackTitle"),
-      onClick: onTakeBack,
-    }, t("play.takeBack")),
-    p.last_trick
-      ? el("button", {
-        type: "button",
-        class: `last-trick-toggle${store.showLastTrick ? " is-on" : ""}`,
-        "aria-pressed": store.showLastTrick ? "true" : "false",
-        onClick: () => { store.showLastTrick = !store.showLastTrick; update(); },
-      }, t("table.lastTrick"))
-      : null);
-
-  return el("section", { class: `play-controls${yourTurn ? " is-your-turn" : ""}` }, trickActions, row, bar);
+  return el("section", { class: `play-controls${yourTurn ? " is-your-turn" : ""}` }, row, side, srStatus);
 }
 
 // ---------- §3.5 reading picker ----------

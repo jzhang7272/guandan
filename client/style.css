@@ -22,7 +22,9 @@
   --highlight: #fff4c2;
   --danger: #c62828;
   --ok: #2e7d32;
-  --select: #5e9c78;      /* selected hand cards: deeper felt green border */
+  --select: #1f5fd1;      /* selected hand cards: strong blue ring */
+  --select-tint: #dce8ff; /* ...and a pale blue face */
+  --select-halo: rgba(31, 95, 209, 0.35);
   --turn: #ffd54f;        /* TURN badge + plate glow */
   --team-a: #7b4bc4;      /* North-South: purple, distinct from the button/"you" blue */
   --team-a-ink: #6a3aab;  /* its text: darker purple, readable */
@@ -38,6 +40,19 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+
+/* Read by screen readers, not shown (e.g. the turn status in the hand panel). */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
 
 html { -webkit-text-size-adjust: 100%; }
 
@@ -236,8 +251,8 @@ input[type="text"] {
   position: relative;
   display: inline-block;
   flex: none;
-  width: 52px;
-  height: 72px;
+  width: 58px;
+  height: 80px;
   min-width: 0;
   min-height: 0;
   margin: 0;
@@ -264,24 +279,25 @@ input[type="text"] {
   display: flex;
   flex-direction: column;
   align-items: center;
-  font-size: 16px;
+  font-size: 18px;
   line-height: 1;
 }
-/* The suit under the rank is a touch smaller (16px rank / 14px suit). */
+/* The suit under the rank is a touch smaller (18px rank / ~16px suit). */
 .chip-suit { font-size: 0.875em; }
 .chip-pip {
   position: absolute;
   inset: 0;
   display: grid;
-  place-items: center;
-  padding-top: 12px;
-  font-size: 28px;
+  /* Low in the card, under the corner, so the two never overlap. */
+  place-items: end center;
+  padding-bottom: 6px;
+  font-size: 30px;
   line-height: 1;
 }
 
 /* Jokers: "BJ" / "SJ" in the corner and a star in the middle. */
-.chip-joker .chip-corner { top: 4px; font-size: 15px; }
-.chip-joker .chip-pip { font-size: 24px; }
+.chip-joker .chip-corner { top: 4px; font-size: 17px; }
+.chip-joker .chip-pip { font-size: 26px; }
 .chip-joker-big { color: var(--red); }
 .chip-joker-small { color: #222; }
 
@@ -304,15 +320,17 @@ input[type="text"] {
 
 button.chip { transition: transform 150ms ease-out, box-shadow 150ms ease-out, border-color 150ms ease-out; }
 button.chip:hover:not(:disabled) { border-color: var(--accent); }
-/* Selected (TABLE_LOOK_SPEC §1c): the card lifts, with a slightly stronger
-   shadow and a thin 2px green border (1px border + 1px inset ring, so the
-   corner doesn't shift). No tint, no sideways shift. --lift is smaller in a
-   tightened stack (hand section) so the card above keeps its corner. */
+/* Selected: made loud on purpose so it reads at a glance, even when only a
+   card's top strip shows in a stack. A thick blue ring (1px border + 2px
+   inset ring, so the corner doesn't shift), a soft outer halo, a pale blue
+   tint, and a lift. --lift is smaller in a tightened stack (hand section)
+   so the card above keeps its corner. */
 .chip.is-selected,
 button.chip.is-selected:hover:not(:disabled) {
   border-color: var(--select);
-  box-shadow: inset 0 0 0 1px var(--select), 0 5px 9px rgba(0, 0, 0, 0.3);
-  transform: translateY(calc(-1 * var(--lift, 6px)));
+  background: var(--select-tint);
+  box-shadow: inset 0 0 0 2px var(--select), 0 0 0 2px var(--select-halo), 0 6px 12px rgba(0, 0, 0, 0.35);
+  transform: translateY(calc(-1 * var(--lift, 12px)));
 }
 @media (prefers-reduced-motion: reduce) {
   button.chip { transition: none; }
@@ -323,18 +341,29 @@ button.chip.is-selected:hover:not(:disabled) {
 .card-row { display: flex; flex-wrap: wrap; gap: 4px; }
 .card-row-small { flex-wrap: nowrap; gap: 0; }
 .card-row-small .chip + .chip { margin-left: -16px; }
+/* In a fanned row the next card covers the right edge of each card: centre
+   the big symbol in the part that stays visible. */
+.card-row-small { --fan: 16px; }
+.card-row-small .chip:not(:last-child) .chip-pip { right: var(--fan); }
 .chip.chip-small { width: 50px; height: 70px; }
+.chip-small .chip-corner { font-size: 16px; }
+.chip-small .chip-pip { font-size: 25px; padding-bottom: 5px; }
+.chip-small.chip-joker .chip-corner { font-size: 15px; }
+.chip-small.chip-joker .chip-pip { font-size: 22px; }
 
 @media (max-width: 699px) {
-  .chip { width: 44px; height: 62px; }
-  .chip-corner { font-size: 14px; }
-  .chip-pip { font-size: 22px; }
+  .chip { width: 48px; height: 68px; }
+  .chip-corner { font-size: 16px; }
+  .chip-pip { font-size: 25px; padding-bottom: 5px; }
+  .chip-joker .chip-pip { font-size: 22px; }
   .chip.chip-small { width: 38px; height: 54px; }
   .chip-small .chip-corner { font-size: 13px; }
-  .chip-small .chip-pip { font-size: 19px; padding-top: 9px; }
+  .chip-small .chip-pip { font-size: 19px; padding-bottom: 4px; }
+  .chip-small.chip-joker .chip-pip { font-size: 17px; }
   .chip-small.chip-joker .chip-corner { font-size: 12px; }
   .chip-small .chip-wild-dot { width: 8px; height: 8px; top: 2px; right: 2px; }
   .card-row-small .chip + .chip { margin-left: -13px; }
+  .card-row-small { --fan: 13px; }
 }
 
 /* === home (LF2 R2: Home, "no game" / "game has ended", LOBBY_FLOW_SPEC §6.1, §6.2) === */
@@ -834,6 +863,8 @@ body.debug-open .lobby-head { padding-left: calc(var(--lang-inset) - 12px); }
 .plate-left { grid-column: 1; grid-row: 2; justify-self: end; min-width: 110px; }
 .plate-right { grid-column: 3; grid-row: 2; justify-self: start; min-width: 110px; }
 .plate-you { grid-column: 2; grid-row: 3; justify-self: center; flex-direction: row; gap: 10px; }
+/* 12px from the felt (6px row gap + 6px), the same as from the hand panel below. */
+.plate-you { margin-top: 6px; }
 
 /* The felt: a wide pastel green rectangle with a thin light-walnut border
    (TABLE_LOOK_SPEC §1c). Sized width-first (about half the window,
@@ -1147,51 +1178,71 @@ body.debug-open .lobby-head { padding-left: calc(var(--lang-inset) - 12px); }
   .center-lead { font-size: 16px; }
 }
 
-/* === play (U4: hand panel, action bar, reading picker) === */
+/* === play (U4: hand panel, action buttons, reading picker) === */
 
+/* The hand panel: your cards on the left, Play / Pass / Take back stacked
+   on the right. Group / Ungroup / Clear groups / Deselect (+ the selected
+   count) and Last trick are the hand's top row (play.js adds the last
+   three to hand.js's toolbar). No status bar: whose turn it is shows on
+   the table (TURN badge) and as the glow below. Also used by the tribute
+   panel (.tribute-panel), whose Pay / Return button sits in the same
+   right-hand column. */
 .play-controls {
-  position: relative;
-  margin-top: 6px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 14px;
+  align-items: start;
+  margin-top: 12px; /* matches the table → name plate gap (.plate-you) */
   padding: 8px 12px;
   background: var(--cream);
   border: 1px solid var(--line);
   border-radius: 12px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
-
-/* Take back / Last trick: top right of the hand box, on the toolbar's line
-   (they're about the trick, not the deal). */
-.trick-actions {
-  position: absolute;
-  top: 8px;
-  right: 12px;
+.play-controls > .hand,
+.play-controls > .out-row { grid-column: 1; grid-row: 1; }
+.side-actions {
+  grid-column: 2;
+  grid-row: 1;
   display: flex;
+  flex-direction: column;
   gap: 8px;
+  width: 116px;
 }
-.trick-actions button { min-width: 0; min-height: 34px; padding: 4px 14px; font-size: 15px; }
-/* You're out: no hand and no toolbar, so they'd cover the action bar's
-   buttons. Their own right-aligned row above the bar instead. */
-.trick-actions.is-own-row { position: static; justify-content: flex-end; }
-@media (max-width: 699px) {
-  /* Phone: their own right-aligned row above the toolbar (the toolbar's
-     three buttons already fill the line). */
-  .trick-actions { position: static; justify-content: flex-end; margin-bottom: 6px; }
-  .trick-actions button { min-height: 32px; padding: 2px 10px; font-size: 14px; }
-}
+.side-actions button { width: 100%; min-width: 0; min-height: 40px; padding: 6px 10px; }
+
+/* Top row additions: the count sits right after Deselect; Last trick goes
+   to the far right. */
+.play-controls .hand-toolbar { align-items: center; }
+.play-picked { font-size: 14px; font-weight: 600; color: var(--muted); }
+.play-controls .hand-toolbar .last-trick-toggle { margin-left: auto; }
 .last-trick-toggle.is-on { background: var(--highlight); border-color: var(--gold); }
 
-.play-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--gap);
-  margin-top: 8px;
+/* You're out: one line (+ Last trick); Take back stays on the right, since
+   it can undo the play that took you out until the next player acts. */
+.out-row { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+.out-note { font-weight: 700; color: var(--felt-ink); }
+.out-row .last-trick-toggle { margin-left: auto; min-height: 34px; padding: 4px 14px; font-size: 15px; }
+
+/* Your turn (or your tribute task): the card area glows gold and breathes
+   slowly. */
+.play-controls.is-your-turn,
+.tribute-panel.is-your-turn {
+  border-color: #e3b400;
+  background: #fffbea;
+  animation: hand-turn-pulse 2.4s ease-in-out infinite;
 }
-.play-status { font-weight: 600; }
-.play-status.is-turn { color: var(--accent); font-weight: 700; }
-.play-picked { font-size: 14px; }
-.play-buttons { display: flex; gap: var(--gap); margin-left: auto; }
-.play-buttons button { min-width: 72px; }
+@keyframes hand-turn-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(255, 213, 79, 0.95), 0 0 24px 6px rgba(255, 213, 79, 0.6); }
+  50% { box-shadow: 0 0 0 2px rgba(255, 213, 79, 0.55), 0 0 8px 2px rgba(255, 213, 79, 0.25); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .play-controls.is-your-turn,
+  .tribute-panel.is-your-turn {
+    animation: none;
+    box-shadow: 0 0 0 2px rgba(255, 213, 79, 0.95), 0 0 24px 6px rgba(255, 213, 79, 0.6);
+  }
+}
 
 /* Reading picker content (§3.5); main.js supplies the backdrop + box. */
 .reading-picker h2 { margin: 0 0 12px; font-size: 20px; }
@@ -1199,82 +1250,87 @@ body.debug-open .lobby-head { padding-left: calc(var(--lang-inset) - 12px); }
 .reading-option { width: 100%; text-align: left; font-weight: 600; }
 .reading-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 
-/* Phone: the action bar is fixed to the bottom of the screen so Play/Pass
-   are always reachable while scrolling the table; the panel reserves room. */
+/* Phone: no room for a side column. The buttons become a bar fixed to the
+   bottom of the screen (always reachable while scrolling), gold on your
+   turn since the card area may be scrolled out of view; the panel
+   reserves room for it. */
 @media (max-width: 699px) {
-  .play-controls { padding: 8px 8px 72px; }
-  .play-actions {
+  .play-controls { display: block; padding: 8px 8px 72px; }
+  .side-actions {
     position: fixed;
     left: 0;
     right: 0;
     bottom: 0;
     z-index: 20; /* below overlays (40), debug panel (55), toast (58) */
-    margin: 0;
+    width: auto;
+    flex-direction: row;
+    justify-content: flex-end;
     padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
     background: var(--cream);
     border-top: 1px solid var(--line);
     box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.2);
-    flex-wrap: nowrap;
   }
-  .play-status {
-    flex: 1;
-    min-width: 0;
-    font-size: 14px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .is-your-turn > .side-actions {
+    background: linear-gradient(to right, rgba(255, 213, 79, 0.45), rgba(255, 213, 79, 0.12)), var(--cream);
+    border-top-color: #f0d36a;
   }
-  .play-picked { display: none; }
-  .play-buttons button { min-width: 60px; padding: 6px 10px; }
+  .side-actions button { width: auto; min-width: 76px; }
 }
 
 /* === tribute (U5) === */
 
-/* Computer: what's going on + your task on the left, your hand on the right
-   (so the hand gets the height). Phone: one column. */
+/* Computer: what's going on + your task in a strip across the top, your
+   hand under it (full width, so a whole hand fits on one row), and the
+   Pay / Return button in a right-hand column like Play (.side-actions, play
+   section). Phone: one column, the button in the bottom bar. */
 .tribute-panel {
   display: grid;
-  grid-template-columns: minmax(200px, 250px) minmax(0, 1fr);
-  gap: 8px 16px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 14px;
   align-items: start;
-  margin-top: 6px;
+  margin-top: 12px; /* matches the table → name plate gap */
   padding: 8px 12px;
   background: var(--cream);
   border: 1px solid var(--line);
   border-radius: 12px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
-.tribute-title { margin: 0 0 4px; font-size: 16px; }
-.tribute-duties { list-style: none; margin: 0 0 6px; padding: 0; font-size: 14px; }
+.tribute-info {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+}
+.tribute-title { margin: 0; font-size: 16px; }
+.tribute-duties { display: flex; flex-wrap: wrap; gap: 4px 18px; list-style: none; margin: 0; padding: 0; font-size: 14px; }
 .tribute-duty {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 10px;
-  padding: 3px 0;
-  border-bottom: 1px solid var(--line);
 }
-.tribute-duty:last-child { border-bottom: 0; }
 .tribute-pair { font-weight: 600; }
 .tribute-name.is-you { color: var(--accent); }
 .tribute-paid { display: inline-flex; align-items: center; gap: 6px; }
 /* The paid card, small enough for a text line. */
 .tribute-paid .chip.chip-small { width: 28px; height: 38px; }
 .tribute-paid .chip-small .chip-corner { font-size: 11px; top: 2px; left: 3px; }
-.tribute-paid .chip-small .chip-pip { font-size: 14px; padding-top: 12px; }
-.tribute-task { margin: 4px 0 0; font-size: 14px; }
+.tribute-paid .chip-small .chip-pip { font-size: 12px; padding-bottom: 2px; }
+.tribute-task { margin: 0; font-size: 14px; }
 .tribute-task.is-yours {
   padding: 6px 10px;
   background: var(--highlight);
   border-radius: var(--radius);
   font-weight: 600;
 }
-.tribute-actions { display: flex; margin-top: 8px; }
-.tribute-hand { min-width: 0; }
+.tribute-hand { grid-column: 1; grid-row: 2; min-width: 0; }
+.tribute-panel > .side-actions { grid-row: 1 / span 2; }
 
 @media (max-width: 699px) {
-  .tribute-panel { grid-template-columns: minmax(0, 1fr); padding: 8px; }
-  .tribute-actions button { flex: 1; }
+  .tribute-panel { grid-template-columns: minmax(0, 1fr); padding: 8px 8px 72px; }
+  .tribute-hand { grid-row: auto; }
 }
 
 /* === results: the lobby's Last deal card (LOBBY_FLOW_SPEC §6.3, redesigned
@@ -1313,8 +1369,9 @@ body.debug-open .lobby-head { padding-left: calc(var(--lang-inset) - 12px); }
 .results-who { color: var(--felt-ink); font-size: 13px; font-weight: 600; }
 .results-felt .chip.chip-small { width: 38px; height: 54px; }
 .results-felt .chip-small .chip-corner { font-size: 13px; top: 2px; left: 4px; }
-.results-felt .chip-small .chip-pip { font-size: 19px; padding-top: 12px; }
+.results-felt .chip-small .chip-pip { font-size: 19px; padding-bottom: 4px; }
 .results-felt .card-row-small .chip + .chip { margin-left: -12px; }
+.results-felt .card-row-small { --fan: 12px; }
 
 /* Team colours for the strip and tiles. */
 .results-strip.team-a, .results-tile.team-a { --t: var(--team-a); --t-ink: var(--team-a-ink); --t-tint: #f3edfb; }
@@ -1380,44 +1437,37 @@ body.debug-open .lobby-head { padding-left: calc(var(--lang-inset) - 12px); }
 }
 
 /* A stack: cards overlap vertically, each showing a --strip strip with its
-   corner; the last (bottom) card is fully visible. --n (set by hand.js) is
-   the column's card count: when the column wouldn't fit in --col-room, its
-   strip tightens (down to 14px, normally 32px) rather than making the page
-   scroll. */
-.hand {
-  --card-h: 72px;
-  --col-room: 190px;
-}
-/* The room left for the tallest column (a group's padding included) once
-   everything else on the screen is laid out: header, plates, the felt (same
-   clamp() as .felt), toolbar, action bar. Measured at 1280×720 (+10px
-   since the header keeps a gap under the pennant, GAME_PAGE_V3_SPEC §5b.2). */
-.play-controls .hand { --col-room: max(120px, calc(100vh - clamp(230px, 38vh, 340px) - 290px)); }
-.tribute-panel .hand { --col-room: max(120px, calc(100vh - clamp(230px, 38vh, 340px) - 230px)); }
-/* Beside the task column there's less width: a full 15-column hand fits on
-   one row at 1280px only with tighter gaps. */
-.tribute-panel .hand-cols { column-gap: 5px; }
+   corner; the last (bottom) card is fully visible. The strip is always full
+   size, so the rank and suit never shrink: on a short window a tall stack
+   makes the page scroll instead. */
+.hand { --card-h: 80px; }
+/* Beside the button column there's less width: a full 15-column hand fits
+   on one row only with slightly tighter gaps. */
+.tribute-panel .hand-cols { column-gap: 8px; }
 .hand-stack {
-  --strip: clamp(14px, calc((var(--col-room) - var(--card-h)) / max(1, var(--n, 1) - 1)), 32px);
+  --strip: 40px;
   display: flex;
   flex-direction: column;
 }
 .hand-stack .chip { height: var(--card-h); }
 .hand-stack .chip + .chip { margin-top: calc(var(--strip) - var(--card-h)); }
 .hand-stack .chip:not(:last-child) .chip-pip { display: none; }
-/* A selected card lifts into the card above it: at most 6px, and never so
-   far that less than ~22px of that card's strip stays visible. */
-.hand-stack .chip { --lift: clamp(2px, calc(var(--strip) - 22px), 6px); }
-/* The corner (rank over suit) must stay inside the strip. It wraps: when
-   the strip gets too short for two lines, the suit moves beside the rank. */
+/* The corner (rank over suit) must stay fully visible in the strip: it is
+   3px down and about 1.9 x the font size tall, so the font is sized from
+   the strip. It wraps: when the strip gets too short for two lines, the
+   suit moves beside the rank. */
 .hand-stack .chip-corner {
   flex-wrap: wrap;
   align-content: flex-start;
   column-gap: 1px;
-  max-height: calc(var(--strip) + 2px);
-  font-size: clamp(11px, calc(var(--strip) - 16px), 16px);
+  max-height: calc(var(--strip) - 2px);
+  font-size: clamp(11px, calc((var(--strip) - 6px) / 1.9), 18px);
 }
-.hand-stack .chip-joker .chip-corner { font-size: clamp(11px, calc(var(--strip) - 17px), 15px); }
+.hand-stack .chip-joker .chip-corner { font-size: clamp(11px, calc((var(--strip) - 7px) / 1.9), 17px); }
+/* A selected card in a stack lifts into the card above it (up to 6px),
+   partly covering that card's suit; a card on its own lifts further. */
+.hand-stack .chip { --lift: clamp(2px, calc(var(--strip) - 22px), 6px); }
+.hand-stack .chip:only-child { --lift: 12px; }
 
 /* Disabled (tribute): no transparency, since the card underneath would show
    through the overlap; grey it out with an overlay instead. */
@@ -1447,8 +1497,7 @@ body.debug-open .lobby-head { padding-left: calc(var(--lang-inset) - 12px); }
 .hand-group.is-bomb.is-selectable:hover { background: #f7d0d0; border-color: #a31f1f; }
 
 @media (max-width: 699px) {
-  /* A little scrolling is fine on a phone: stacks keep the full strip. */
-  .hand, .play-controls .hand, .tribute-panel .hand { --card-h: 62px; --col-room: 420px; }
+  .hand { --card-h: 68px; }
   .hand-cols { gap: 10px 8px; }
   .hand-group { padding: 6px; }
 }

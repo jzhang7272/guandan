@@ -545,8 +545,7 @@ export function renderHand({ enabled = null, single = false, onToggle = null } =
     if (was !== sel) flipSelected(node, sel);
     return node;
   };
-  // --n = the column's card count: CSS tightens the strip of a column too
-  // tall to fit on screen, rather than making the page scroll.
+  // --n = the column's card count (for styling; the strip itself is a fixed size).
   const stackNode = (indices) => {
     const node = el("div", { class: "hand-stack" }, indices.map(chip));
     node.style.setProperty("--n", String(indices.length));

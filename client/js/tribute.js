@@ -52,29 +52,28 @@ export function renderTributeControls() {
     send({ type: kind, card: selCard });
   };
 
-  return el("section", { class: "tribute-panel", "aria-label": t("tribute.aria") },
+  // Details strip on top, hand under it, and the Pay / Return button in a
+  // right-hand column like Play (style.css .side-actions). While it's your
+  // task the panel glows like your turn (is-your-turn).
+  return el("section", {
+    class: `tribute-panel${kind ? " is-your-turn" : ""}`,
+    "aria-label": t("tribute.aria"),
+  },
     el("div", { class: "tribute-info" },
       el("h2", { class: "tribute-title" },
         duties.length > 1 ? t("tribute.titleDouble") : t("tribute.titleSingle")),
       el("ul", { class: "tribute-duties" }, duties.map((d) => renderDuty(d, names, level, you))),
       el("p", { class: kind ? "tribute-task is-yours" : "tribute-task muted" },
-        kind ? taskText(kind, duties, names, you) : waitingText(duties, names)),
-      // The button sits with the task (left column on a computer, so the
-      // hand gets the full height on the right).
-      kind
-        ? el("div", { class: "tribute-actions" },
-          el("button", { type: "button", class: "primary", disabled: !canSend, onClick: onSend },
-            kind === "PayTribute" ? t("tribute.payButton") : t("tribute.returnButton")))
-        : null),
+        kind ? taskText(kind, duties, names, you) : waitingText(duties, names))),
     el("div", { class: "tribute-hand" },
-      // With a task: single-select (tapping a card replaces the selection,
-      // tapping it again clears it), only the server's options tappable.
-      // No task: nothing dimmed, and cards stay tappable so they can be
-      // grouped (HAND_LAYOUT_SPEC §4).
-      kind ? renderHand({ enabled, single: true }) : renderHand()));
+      kind ? renderHand({ enabled, single: true }) : renderHand()),
+    kind
+      ? el("div", { class: "side-actions" },
+        el("button", { type: "button", class: "primary", disabled: !canSend, onClick: onSend },
+          kind === "PayTribute" ? t("tribute.payButton") : t("tribute.returnButton")))
+      : null);
 }
 
-// "Josey → Alex   paid: SJ   return: waiting…"
 function renderDuty(duty, names, level, you) {
   const who = (seat) => el("span", { class: seat === you ? "tribute-name is-you" : "tribute-name" },
     seatName(names, seat));
