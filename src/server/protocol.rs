@@ -56,6 +56,10 @@ pub enum ClientMessage {
         request_id: u32,
         cards: Vec<Card>,
     },
+    /// Heartbeat (CONNECTION_SPEC.md §3): answered with `Pong` by the
+    /// connection task itself; never reaches the Room. Any connection may
+    /// send it, joined or not.
+    Ping,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +92,8 @@ pub enum ServerMessage {
         request_id: u32,
         readings: Vec<Play>,
     },
+    /// Reply to `Ping`, to that connection only (CONNECTION_SPEC.md §3).
+    Pong,
 }
 
 /// Both variants serialize as a bare string, e.g. `"NotYourTurn"`. The two

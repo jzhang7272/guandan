@@ -1,5 +1,6 @@
 // Routing and the room check (LOBBY_FLOW_SPEC §6.1), POST /api/rooms (§6.2),
-// WebSocket, reconnect, token/name storage (UI_SPEC §5, §6), fixture mode
+// WebSocket, reconnect, heartbeat (CONNECTION_SPEC), token/name storage
+// (UI_SPEC §5, §6), fixture mode
 // (§7), message log, game notices (GAME_PAGE_V3_SPEC §1, §3). The only
 // writer of store.conn / joined / state / reading / toast / notice / name /
 // namePrefill / nameError / log / lastLevel / fixture / page / roomCode /
@@ -26,6 +27,14 @@ const ANTI_TRIBUTE_SHOWN_KEY = "guandan.antiTributeShown";
 
 const BACKOFF_MS = [500, 1000, 2000, 4000]; // then every 5s
 const BACKOFF_MAX_MS = 5000;
+// Heartbeat (CONNECTION_SPEC §2, §4): a Ping every 10s; no reply of any kind
+// within 5s → the socket is dead (it can die without a close event, e.g. a
+// phone in the background), so drop it and reconnect.
+const PING_EVERY_MS = 10000;
+const PONG_TIMEOUT_MS = 5000;
+// A socket still connecting after this long is abandoned and retried.
+const CONNECT_TIMEOUT_MS = 10000;
+const PING_JSON = JSON.stringify({ type: "Ping" });
 const TOAST_MS = 4000;
 const TAKE_BACK_NOTICE_MS = 3500; // "Josey took back their move"
 const RETURNS_NOTICE_MS = 6000;   // "Returns: Alex → Josey 3♣, …" (§3: about 6s); also anti-tribute
@@ -38,6 +47,13 @@ const fixtureMode = fixtureParam !== null;
 let ws = null;
 let attempt = 0;
 let reconnectTimer = null;
+// What reconnectTimer will run (checkRoom or openSocket), so checkNow() can
+// run it early.
+let retryFn = null;
+// The current socket's timers (heartbeat interval, reply wait, connect wait).
+let heartbeatTimer = null;
+let pongTimer = null;
+let connectTimer = null;
 // Set once the room check passed: from then on a name (join) opens the socket.
 let roomChecked = false;
 
@@ -108,6 +124,13 @@ export function connect() {
     return;
   }
   store.roomCode = route.code;
+  // Check the connection the moment the player comes back to the tab or the
+  // network returns (CONNECTION_SPEC §4).
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") checkNow();
+  });
+  window.addEventListener("pageshow", checkNow);
+  window.addEventListener("online", checkNow);
   checkRoom();
 }
 
@@ -185,6 +208,7 @@ export function reclaim() {
   attempt = 0;
   clearTimeout(reconnectTimer);
   reconnectTimer = null;
+  retryFn = null;
   openSocket();
 }
 
@@ -285,12 +309,66 @@ function sendJoin() {
   send(joinMessage());
 }
 
+// ---------- heartbeat (CONNECTION_SPEC §4) ----------
+
+function stopHeartbeat() {
+  clearInterval(heartbeatTimer);
+  clearTimeout(pongTimer);
+  clearTimeout(connectTimer);
+  heartbeatTimer = null;
+  pongTimer = null;
+  connectTimer = null;
+}
+
+// Send a Ping and wait PONG_TIMEOUT_MS for any message back. Not logged
+// (it would bury the real messages in the debug panel).
+function sendPing(socket) {
+  if (pongTimer || ws !== socket || socket.readyState !== WebSocket.OPEN) return;
+  try { socket.send(PING_JSON); } catch { /* the reply timer handles it */ }
+  pongTimer = setTimeout(() => {
+    pongTimer = null;
+    dropDeadSocket(socket, "no reply to ping");
+  }, PONG_TIMEOUT_MS);
+}
+
+// The socket looks open but is dead (or never finished connecting): detach
+// it (so its late close event is ignored), close it, and take the normal
+// lost-connection path, which shows "Reconnecting…" right away.
+function dropDeadSocket(socket, why) {
+  if (ws !== socket) return;
+  log("error", { error: `connection lost (${why}); reconnecting` });
+  ws = null;
+  stopHeartbeat();
+  try { socket.close(); } catch { /* ignore */ }
+  onSocketLost();
+}
+
+// Back on the tab, page restored, or network back: check now instead of
+// waiting for the next heartbeat or backoff step.
+function checkNow() {
+  if (fixtureMode || store.conn === "kicked") return;
+  if (ws) {
+    // Open → Ping now; still connecting → let the connect timer decide.
+    if (ws.readyState === WebSocket.OPEN) sendPing(ws);
+    return;
+  }
+  if (reconnectTimer && retryFn) {
+    const fn = retryFn;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    retryFn = null;
+    attempt = 0; // backoff restarts from the first step
+    fn();
+  }
+}
+
 function openSocket() {
   if (ws) {
     const old = ws;
     ws = null; // detach first so its close event is ignored
     try { old.close(); } catch { /* ignore */ }
   }
+  stopHeartbeat();
   store.conn = attempt === 0 ? "connecting" : "reconnecting";
   update();
 
@@ -303,10 +381,17 @@ function openSocket() {
     return;
   }
   ws = socket;
+  connectTimer = setTimeout(() => {
+    connectTimer = null;
+    if (socket.readyState !== WebSocket.OPEN) dropDeadSocket(socket, "connect timed out");
+  }, CONNECT_TIMEOUT_MS);
 
   socket.addEventListener("open", () => {
     if (ws !== socket) return;
     attempt = 0;
+    clearTimeout(connectTimer);
+    connectTimer = null;
+    heartbeatTimer = setInterval(() => sendPing(socket), PING_EVERY_MS);
     store.conn = "open";
     sendJoin();
     update();
@@ -314,6 +399,9 @@ function openSocket() {
 
   socket.addEventListener("message", (ev) => {
     if (ws !== socket) return;
+    // Any message at all proves the connection is alive.
+    clearTimeout(pongTimer);
+    pongTimer = null;
     let msg;
     try {
       msg = JSON.parse(ev.data);
@@ -322,9 +410,11 @@ function openSocket() {
       update();
       return;
     }
+    if (msg && msg.type === "Pong") return; // heartbeat reply: nothing to show
     handleMessage(msg);
     if (store.conn === "kicked") {
       ws = null;
+      stopHeartbeat();
       try { socket.close(); } catch { /* ignore */ }
     }
   });
@@ -332,6 +422,7 @@ function openSocket() {
   socket.addEventListener("close", () => {
     if (ws !== socket) return; // stale socket, or we closed it on purpose
     ws = null;
+    stopHeartbeat();
     if (store.conn === "kicked") return; // no automatic reconnect after Kicked
     onSocketLost();
   });
@@ -347,8 +438,10 @@ function scheduleRetry(fn) {
   const delay = attempt < BACKOFF_MS.length ? BACKOFF_MS[attempt] : BACKOFF_MAX_MS;
   attempt++;
   clearTimeout(reconnectTimer);
+  retryFn = fn;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
+    retryFn = null;
     if (store.conn !== "kicked") fn();
   }, delay);
   update();
@@ -555,6 +648,12 @@ function handleMessage(msg) {
       store.conn = "kicked";
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
+      retryFn = null;
+      break;
+
+    case "Pong":
+      // Heartbeat reply (CONNECTION_SPEC §3); live sockets drop it before
+      // here, this is for a pong fixture.
       break;
 
     default:

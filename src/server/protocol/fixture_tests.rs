@@ -966,6 +966,7 @@ fn fixtures() -> Vec<(&'static str, Message)> {
         ),
         ("client_pass", Client(ClientMessage::Pass)),
         ("client_take_back", Client(ClientMessage::TakeBack)),
+        ("client_ping", Client(ClientMessage::Ping)),
         (
             "client_pay_tribute",
             Client(ClientMessage::PayTribute {
@@ -1073,6 +1074,7 @@ fn fixtures() -> Vec<(&'static str, Message)> {
             )),
         ),
         ("kicked", Server(ServerMessage::Kicked)),
+        ("pong", Server(ServerMessage::Pong)),
         (
             "classified",
             Server(ServerMessage::Classified {

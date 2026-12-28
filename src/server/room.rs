@@ -188,6 +188,12 @@ impl Room {
         if !self.connections.contains_key(&id) {
             return;
         }
+        // The connection task answers Ping itself and never forwards it
+        // (CONNECTION_SPEC.md §5); if one does arrive, answer it the same way.
+        if message == ClientMessage::Ping {
+            self.send(id, ServerMessage::Pong);
+            return;
+        }
         let Some(seat) = self.connection_seat.get(&id).copied() else {
             match message {
                 ClientMessage::Join {
@@ -215,6 +221,7 @@ impl Room {
             | ClientMessage::TakeBack
             | ClientMessage::PayTribute { .. }
             | ClientMessage::ReturnTribute { .. } => self.game_action(id, seat, message),
+            ClientMessage::Ping => unreachable!("answered above"),
         }
     }
 
@@ -521,7 +528,8 @@ impl Room {
             | ClientMessage::UpdateSettings { .. }
             | ClientMessage::NewMatch
             | ClientMessage::ResetDeal
-            | ClientMessage::Classify { .. } => {
+            | ClientMessage::Classify { .. }
+            | ClientMessage::Ping => {
                 unreachable!("on_message only passes game actions here")
             }
         };

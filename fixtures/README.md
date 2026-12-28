@@ -22,6 +22,7 @@ Joker, so team B wins 1-2 again (Five → Eight).
 - `client_play_declared.json` — Play resent after ChooseReading, declaring the 5-card bomb of 9s (§4 example).
 - `client_pass.json` — Pass.
 - `client_take_back.json` — TakeBack: take back your own play while nobody has acted since (GAME_PAGE_V3_SPEC.md §1). Reply: the usual State broadcast, or Rejected `NothingToTakeBack`.
+- `client_ping.json` — Ping: heartbeat (CONNECTION_SPEC.md §3), sent every 10 s and when the tab becomes visible. Reply: Pong, answered by the connection itself (never reaches the Room).
 - `client_pay_tribute.json` — PayTribute: seat 2 pays 5♣.
 - `client_return_tribute.json` — ReturnTribute: seat 1 returns 3♣.
 - `client_set_ready.json` — SetReady `true`.
@@ -38,6 +39,7 @@ Joker, so team B wins 1-2 again (Five → Eight).
 - `rejected_name_taken.json` — Rejected with a SessionError code, `NameTaken` (for the name form).
 - `rejected_seats_locked.json` — Rejected with `SeatsLocked`: ChooseSeat between the deals of a match.
 - `kicked.json` — Kicked: your seat was reclaimed by another tab.
+- `pong.json` — Pong: reply to Ping, to that connection only.
 - `classified.json` — Classified, the reply to `client_classify` at level Five: request 7 echoed, two readings (full house, or 5-card bomb with `wildcard_as: ["Nine","Nine"]`). Empty `readings` = not a legal combo or no deal in progress.
 - `choose_reading.json` — ChooseReading for seat 3's 9-9-9 + 5♥-5♥ at level Five: full house or 5-card bomb (`wildcard_as: ["Nine","Nine"]`) (§4 example).
 

@@ -1,9 +1,11 @@
 //! The per-connection WebSocket task (TECH_SPEC.md §5): upgrade, assign a
 //! `ConnectionId`, send `RoomEvent::Connected`, then one `tokio::select!` loop
-//! between the socket and the Room's outgoing channel.
+//! between the socket, the Room's outgoing channel and a keepalive timer
+//! (CONNECTION_SPEC.md §5).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -11,6 +13,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use tokio::sync::mpsc;
+use tokio::time::{Instant, MissedTickBehavior};
 
 use super::protocol::{ClientMessage, ServerMessage};
 use super::registry::{Registry, RoomCode};
@@ -18,6 +21,23 @@ use super::room::{ConnectionId, RoomEvent};
 
 /// Source of `ConnectionId`s: each number is handed out once per process.
 static NEXT_CONNECTION_ID: AtomicU64 = AtomicU64::new(0);
+
+/// How often the server pings a connection, and how long it waits without
+/// hearing anything before closing it (CONNECTION_SPEC.md §2, §5).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Keepalive {
+    /// A WebSocket Ping frame this often. Well under Cloudflare's ~100 s
+    /// idle limit; browsers answer with a Pong automatically.
+    pub every: Duration,
+    /// Nothing at all received for this long → the connection is dead
+    /// (three missed keepalives).
+    pub silence_limit: Duration,
+}
+
+pub(crate) const KEEPALIVE: Keepalive = Keepalive {
+    every: Duration::from_secs(30),
+    silence_limit: Duration::from_secs(90),
+};
 
 /// `GET /{code}/ws`: accept the upgrade into that room and run the
 /// connection in its own task. An unknown code is a 404 (checked first, so a
@@ -27,11 +47,21 @@ pub async fn upgrade(
     State(registry): State<Arc<Registry>>,
     ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
-    let Some(events) = RoomCode::parse(&code).and_then(|code| registry.get(&code)) else {
+    upgrade_with(&code, &registry, ws, KEEPALIVE)
+}
+
+/// `upgrade` with the keepalive timings as a parameter (tests use short ones).
+fn upgrade_with(
+    code: &str,
+    registry: &Registry,
+    ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+    keepalive: Keepalive,
+) -> Response {
+    let Some(events) = RoomCode::parse(code).and_then(|code| registry.get(&code)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     match ws {
-        Ok(ws) => ws.on_upgrade(move |socket| run_connection(socket, events)),
+        Ok(ws) => ws.on_upgrade(move |socket| run_connection(socket, events, keepalive)),
         // Not a WebSocket request.
         Err(rejection) => rejection.into_response(),
     }
@@ -41,7 +71,11 @@ pub async fn upgrade(
 ///
 /// A single `select!` loop owns the socket, so there is no `socket.split()`
 /// and no second task: whichever branch fires uses the socket in its body.
-async fn run_connection(mut socket: WebSocket, events: mpsc::UnboundedSender<RoomEvent>) {
+async fn run_connection(
+    mut socket: WebSocket,
+    events: mpsc::UnboundedSender<RoomEvent>,
+    keepalive: Keepalive,
+) {
     // Relaxed is enough: we only need uniqueness, not ordering with other memory.
     let id = ConnectionId(NEXT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed));
     // Unbounded so the Room never waits on a slow browser (§5).
@@ -53,11 +87,28 @@ async fn run_connection(mut socket: WebSocket, events: mpsc::UnboundedSender<Roo
         return;
     }
 
+    // The first tick of an interval fires at once; start one period from now.
+    let mut keepalive_timer =
+        tokio::time::interval_at(Instant::now() + keepalive.every, keepalive.every);
+    keepalive_timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // Any frame from the browser (text, Pong, …) proves it's still there.
+    let mut last_heard = Instant::now();
+
     loop {
         tokio::select! {
-            frame = socket.recv() => match frame {
+            frame = socket.recv() => {
+                if matches!(frame, Some(Ok(_))) {
+                    last_heard = Instant::now();
+                }
+                match frame {
                 Some(Ok(Message::Text(text))) => {
                     match serde_json::from_str::<ClientMessage>(&text) {
+                        // Heartbeat: answered here, never sent to the Room.
+                        Ok(ClientMessage::Ping) => {
+                            if !send_message(&mut socket, id, &ServerMessage::Pong).await {
+                                break;
+                            }
+                        }
                         Ok(message) => {
                             if events.send(RoomEvent::Message { id, message }).is_err() {
                                 break;
@@ -71,19 +122,13 @@ async fn run_connection(mut socket: WebSocket, events: mpsc::UnboundedSender<Roo
                 // The browser closed the socket, or the connection broke.
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                 // Binary / ping / pong: not part of the protocol (axum
-                // answers pings by itself).
+                // answers pings by itself). They still count as "heard".
                 Some(Ok(_)) => {}
+                }
             },
             message = from_room.recv() => match message {
                 Some(message) => {
-                    let json = match serde_json::to_string(&message) {
-                        Ok(json) => json,
-                        Err(err) => {
-                            tracing::error!(id = id.0, %err, "failed to serialize a message");
-                            continue;
-                        }
-                    };
-                    if socket.send(Message::Text(json.into())).await.is_err() {
+                    if !send_message(&mut socket, id, &message).await {
                         break;
                     }
                 }
@@ -95,12 +140,38 @@ async fn run_connection(mut socket: WebSocket, events: mpsc::UnboundedSender<Roo
                     break;
                 }
             },
+            _ = keepalive_timer.tick() => {
+                // A browser that has gone quiet this long is gone (a phone
+                // in the background, a dropped network): close, so the seat
+                // shows offline instead of silently hanging on.
+                if last_heard.elapsed() >= keepalive.silence_limit {
+                    tracing::info!(id = id.0, "connection silent, closing");
+                    break;
+                }
+                if socket.send(Message::Ping(Default::default())).await.is_err() {
+                    break;
+                }
+            }
         }
     }
 
     tracing::info!(id = id.0, "connection closed");
     // If the Room is gone there is nobody left to tell, so ignore the error.
     let _ = events.send(RoomEvent::Disconnected { id });
+}
+
+/// Serializes `message` and sends it as a text frame. False if the socket
+/// is gone (the caller ends the connection). A message that fails to
+/// serialize is logged and skipped.
+async fn send_message(socket: &mut WebSocket, id: ConnectionId, message: &ServerMessage) -> bool {
+    let json = match serde_json::to_string(message) {
+        Ok(json) => json,
+        Err(err) => {
+            tracing::error!(id = id.0, %err, "failed to serialize a message");
+            return true;
+        }
+    };
+    socket.send(Message::Text(json.into())).await.is_ok()
 }
 
 #[cfg(test)]
@@ -186,6 +257,150 @@ mod tests {
         );
         let code = RoomCode::parse(&code).unwrap();
         assert!(registry.get(&code).is_none());
+    }
+
+    /// A real server with the normal routes, plus `/{code}/ws-fast`: the same
+    /// WebSocket with short keepalive timings (CONNECTION_SPEC.md §6).
+    async fn serve_with_fast_keepalive(registry: Arc<Registry>) -> std::net::SocketAddr {
+        use axum::routing::get;
+        const FAST: Keepalive = Keepalive {
+            every: Duration::from_millis(100),
+            silence_limit: Duration::from_millis(300),
+        };
+        let fast = axum::Router::new()
+            .route(
+                "/{code}/ws-fast",
+                get(
+                    |Path(code): Path<String>,
+                     State(registry): State<Arc<Registry>>,
+                     ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>| async move {
+                        upgrade_with(&code, &registry, ws, FAST)
+                    },
+                ),
+            )
+            .with_state(Arc::clone(&registry));
+        let app = crate::server::router(registry).merge(fast);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        addr
+    }
+
+    fn test_registry() -> Arc<Registry> {
+        let timings = RoomTimings {
+            abandon_after: Duration::from_secs(60),
+            idle_close_after: Duration::from_secs(60),
+        };
+        Arc::new(Registry::new(StdRng::seed_from_u64(7), timings, MAX_ROOMS))
+    }
+
+    fn text(message: &ClientMessage) -> tungstenite::Message {
+        tungstenite::Message::text(serde_json::to_string(message).unwrap())
+    }
+
+    fn join(name: &str) -> ClientMessage {
+        ClientMessage::Join {
+            display_name: name.to_string(),
+            reconnect_token: None,
+        }
+    }
+
+    /// `Ping` gets exactly one `Pong`, before and after joining, and never
+    /// reaches the Room (no State broadcast because of it).
+    #[tokio::test]
+    async fn ping_is_answered_with_pong() {
+        let addr = serve_with_fast_keepalive(test_registry()).await;
+        let code = create_room(addr).await;
+        let (mut client, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/{code}/ws"))
+            .await
+            .unwrap();
+
+        // Not joined yet: still a Pong (not Rejected NotJoined).
+        client.send(text(&ClientMessage::Ping)).await.unwrap();
+        assert_eq!(next_message(&mut client).await, ServerMessage::Pong);
+
+        client.send(text(&join("Josey"))).await.unwrap();
+        assert!(matches!(
+            next_message(&mut client).await,
+            ServerMessage::Joined { .. }
+        ));
+        assert!(matches!(
+            next_message(&mut client).await,
+            ServerMessage::State(_)
+        ));
+
+        client.send(text(&ClientMessage::Ping)).await.unwrap();
+        assert_eq!(next_message(&mut client).await, ServerMessage::Pong);
+        // Nothing else follows (the Room never saw the Ping).
+        let extra = tokio::time::timeout(Duration::from_millis(200), client.next()).await;
+        assert!(extra.is_err(), "unexpected frame after Pong: {extra:?}");
+    }
+
+    /// A quiet connection gets WebSocket Ping frames, and a client that
+    /// answers them (tungstenite pongs while it reads) stays connected well
+    /// past the silence limit.
+    #[tokio::test]
+    async fn keepalive_pings_keep_a_quiet_connection_open() {
+        let addr = serve_with_fast_keepalive(test_registry()).await;
+        let code = create_room(addr).await;
+        let (mut client, _) =
+            tokio_tungstenite::connect_async(format!("ws://{addr}/{code}/ws-fast"))
+                .await
+                .unwrap();
+
+        let mut pings = 0;
+        let until = tokio::time::Instant::now() + Duration::from_millis(1000);
+        while let Ok(frame) = tokio::time::timeout_at(until, client.next()).await {
+            match frame {
+                Some(Ok(tungstenite::Message::Ping(_))) => pings += 1,
+                other => panic!("connection should stay open, got {other:?}"),
+            }
+        }
+        assert!(pings >= 5, "expected a Ping every 100ms, got {pings}");
+    }
+
+    /// A client that goes silent (never reads, so never answers the
+    /// keepalive) is closed after the silence limit, and the Room treats it
+    /// as a disconnect: the other player sees the seat go offline.
+    #[tokio::test]
+    async fn a_silent_connection_is_closed_and_shown_offline() {
+        let addr = serve_with_fast_keepalive(test_registry()).await;
+        let code = create_room(addr).await;
+        let url = format!("ws://{addr}/{code}/ws-fast");
+
+        let (mut silent, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        silent.send(text(&join("Josey"))).await.unwrap();
+        // Josey's Joined + State arrive but are never read: no Pongs go back.
+
+        let (mut watcher, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        watcher.send(text(&join("Alex"))).await.unwrap();
+
+        // Alex keeps reading (and so answering Pings) until a State shows
+        // Josey's seat without a live connection.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        let mut seen_online = false;
+        loop {
+            let frame = tokio::time::timeout_at(deadline, watcher.next())
+                .await
+                .expect("Josey was never shown offline");
+            let Some(Ok(tungstenite::Message::Text(json))) = frame else {
+                continue;
+            };
+            if let ServerMessage::State(state) = serde_json::from_str(&json).unwrap() {
+                let josey = state
+                    .seats
+                    .iter()
+                    .find(|s| s.display_name.as_deref() == Some("Josey"));
+                // Seen online at least once, then gone (an unlocked lobby
+                // frees the seat) or offline.
+                match josey {
+                    Some(seat) if seat.connected => seen_online = true,
+                    _ if seen_online => break,
+                    _ => {}
+                }
+            }
+        }
+        drop(silent);
     }
 
     /// `POST /api/rooms` over a bare TCP socket; returns the new code.
