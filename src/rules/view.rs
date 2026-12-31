@@ -257,7 +257,7 @@ mod tests {
                     revealed: one("7S"),
                     leader: seat(0),
                 },
-                undo: None,
+                undo: Vec::new(),
                 took_back: None,
             }),
         }
@@ -416,11 +416,13 @@ mod tests {
         let GameState::Playing(p) = &mut m.state else {
             unreachable!()
         };
+        // After seat 2 takes back, the lead before it is the newest move:
+        // only its player (the leader) may take back now.
         p.take_back(seat(2)).unwrap();
         for viewer in 0..4 {
             assert_eq!(
                 take_back_fields(&m, viewer),
-                (false, Some(seat(2))),
+                (seat(viewer) == leader, Some(seat(2))),
                 "viewer {viewer}"
             );
         }
@@ -739,8 +741,8 @@ mod tests {
                 deal_start: deal_start.clone(),
                 // Only the undoing seat shows in the view; what it would
                 // restore is private, so any stand-in will do.
-                undo: can_take_back.then(|| {
-                    Box::new(UndoPoint {
+                undo: can_take_back
+                    .then(|| UndoPoint {
                         seat: viewer,
                         hand: PlayerHand::new(your_hand.clone()),
                         trick: Trick::new(),
@@ -748,7 +750,8 @@ mod tests {
                         finish_order: vec![],
                         last_trick: None,
                     })
-                }),
+                    .into_iter()
+                    .collect(),
                 took_back: *took_back,
             }),
         };

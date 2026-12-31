@@ -25,11 +25,11 @@ pub struct PlayPhase {
     /// Seats that have gone out, in order.
     pub(crate) finish_order: Vec<SeatId>,
     pub(crate) deal_start: DealStart,
-    /// What the most recent play or pass changed, so its player can take it
-    /// back (GAME_RULES.md house rule #10). Replaced by the next play or
-    /// pass, so it only ever holds one step; `None` after a take back and
-    /// after a play that ended the deal.
-    pub(crate) undo: Option<Box<UndoPoint>>,
+    /// What each play and pass of the current trick changed, oldest first,
+    /// so they can be taken back one at a time from the newest
+    /// (GAME_RULES.md house rule #10). A take back pops the newest; the
+    /// trick ending (and the deal ending) empties it.
+    pub(crate) undo: Vec<UndoPoint>,
     /// The seat whose play or pass was just taken back, so every client can
     /// say so. Cleared by the next play or pass.
     pub(crate) took_back: Option<SeatId>,
@@ -83,7 +83,7 @@ impl PlayPhase {
             last_trick: None,
             finish_order: Vec::new(),
             deal_start,
-            undo: None,
+            undo: Vec::new(),
             took_back: None,
         }
     }
@@ -152,31 +152,32 @@ impl PlayPhase {
         self.took_back = None;
 
         // 7: going out, and possibly ending the deal. A deal-ending play
-        // can't be taken back, so it leaves no undo point.
+        // can't be taken back, and nothing before it can either.
         if self.hands[seat.index()].is_empty() {
             self.finish_order.push(seat);
             if self.finish_order.contains(&seat.partner()) {
-                self.undo = None;
+                self.undo.clear();
                 return Ok(self.finish_deal());
             }
         }
 
         // 8: on to the next player still holding cards.
         self.turn = self.next_active_after(seat);
-        self.undo = Some(Box::new(undo));
+        self.undo.push(undo);
         Ok(PlayOutcome::Continues)
     }
 
-    /// `seat` takes back the play or pass it just made (GAME_RULES.md house
-    /// rule #10): everything it changed goes back to how it was, and it's
-    /// `seat`'s turn again. Only one step back, and only until someone else
-    /// acts. A play that ended the deal and a pass that ended the trick leave
-    /// no undo point, so they can't be taken back.
+    /// `seat` takes back the newest play or pass of the trick, which must be
+    /// its own (GAME_RULES.md house rule #10): everything it changed goes
+    /// back to how it was, and it's `seat`'s turn again. Take backs chain:
+    /// afterwards whoever acted just before may take theirs back too, back
+    /// to the trick's lead. A play that ended the deal and a pass that ended
+    /// the trick leave nothing to take back.
     pub fn take_back(&mut self, seat: SeatId) -> Result<PlayOutcome, ActionError> {
         if !self.can_take_back(seat) {
             return Err(ActionError::NothingToTakeBack);
         }
-        let undo = *self.undo.take().expect("can_take_back checked it");
+        let undo = self.undo.pop().expect("can_take_back checked it");
         self.hands[seat.index()] = undo.hand;
         self.trick = undo.trick;
         self.turn = undo.turn;
@@ -186,10 +187,10 @@ impl PlayPhase {
         Ok(PlayOutcome::Continues)
     }
 
-    /// Whether `seat` made the most recent play or pass (and hasn't already
-    /// taken it back). Anyone else acting since replaces the undo point.
+    /// Whether the newest play or pass of the trick that hasn't been taken
+    /// back is `seat`'s.
     pub(crate) fn can_take_back(&self, seat: SeatId) -> bool {
-        self.undo.as_ref().is_some_and(|undo| undo.seat == seat)
+        self.undo.last().is_some_and(|undo| undo.seat == seat)
     }
 
     /// A snapshot of everything a play or pass by `seat` may change.
@@ -215,9 +216,9 @@ impl PlayPhase {
         };
 
         // 2. Note what the pass is about to change, so it can be taken back.
-        // This replaces the previous action's undo point: someone has acted
-        // since. (A pass that ends the trick clears it again below.)
-        self.undo = Some(Box::new(self.undo_point(seat)));
+        // (A pass that ends the trick clears them all below.)
+        let undo = self.undo_point(seat);
+        self.undo.push(undo);
         self.trick.record_pass(seat);
         self.took_back = None;
 
@@ -245,7 +246,7 @@ impl PlayPhase {
             };
             // A finished trick stays finished: the pass that ended it can't
             // be taken back (user decision, GAME_RULES house rule #10).
-            self.undo = None;
+            self.undo.clear();
             let finished = std::mem::take(&mut self.trick);
             self.last_trick = Some(CompletedTrick {
                 entries: finished.entries,
@@ -693,11 +694,10 @@ mod tests {
 
     // --- Taking back a play (GAME_RULES.md house rule #10) ----------------
 
-    /// `before`, as a take back by `seat` should leave it: exactly as it was,
-    /// except that nothing is left to take back and `seat` is marked.
+    /// `before`, as a take back by `seat` should leave it: exactly as it was
+    /// (including what's left to take back), except that `seat` is marked.
     fn taken_back(before: &PlayPhase, seat: SeatId) -> PlayPhase {
         let mut expected = before.clone();
-        expected.undo = None;
         expected.took_back = Some(seat);
         expected
     }
@@ -805,7 +805,7 @@ mod tests {
             play(&mut p, 2, "KS"),
             Ok(PlayOutcome::DealOver { .. })
         ));
-        assert_eq!(p.undo, None);
+        assert!(p.undo.is_empty());
         assert_eq!(p.take_back(seat(2)), Err(ActionError::NothingToTakeBack));
     }
 
@@ -878,18 +878,81 @@ mod tests {
         assert!(p.can_take_back(seat(1)));
     }
 
+    /// Take backs chain: once seat 1 has taken back its play, seat 0's play
+    /// before it is the newest again, so seat 0 may take it back too.
     #[test]
-    fn only_one_step_back() {
+    fn take_backs_chain_to_the_previous_player() {
+        let mut p = phase(HANDS, 0);
+        let start = p.clone();
+        play(&mut p, 0, "5S").unwrap();
+        let after_lead = p.clone();
+        play(&mut p, 1, "7S").unwrap();
+
+        // Not out of order: seat 1's play is the newest.
+        assert_eq!(p.take_back(seat(0)), Err(ActionError::NothingToTakeBack));
+        p.take_back(seat(1)).unwrap();
+        assert_eq!(p, taken_back(&after_lead, seat(1)));
+        // Seat 1 has nothing more of its own; seat 0 now may.
+        assert_eq!(p.take_back(seat(1)), Err(ActionError::NothingToTakeBack));
+        assert!(p.can_take_back(seat(0)));
+        p.take_back(seat(0)).unwrap();
+        assert_eq!(p, taken_back(&start, seat(0)));
+        // Back at the lead: nothing left at all.
+        for s in 0..4 {
+            assert_eq!(p.take_back(seat(s)), Err(ActionError::NothingToTakeBack));
+        }
+    }
+
+    /// A chain unwinds plays and passes alike, all the way to the lead, each
+    /// step restoring the state exactly.
+    #[test]
+    fn a_chain_unwinds_the_whole_trick() {
+        let mut p = phase(HANDS, 0);
+        let mut states = vec![p.clone()];
+        play(&mut p, 0, "5S").unwrap();
+        states.push(p.clone());
+        p.pass(seat(1)).unwrap();
+        states.push(p.clone());
+        play(&mut p, 2, "8S").unwrap();
+        states.push(p.clone());
+        p.pass(seat(3)).unwrap();
+
+        for s in [3, 2, 1, 0] {
+            p.take_back(seat(s)).unwrap();
+            assert_eq!(p, taken_back(&states[s as usize], seat(s)));
+        }
+    }
+
+    /// Acting again after a take back starts over from there: the players
+    /// before can no longer take theirs back.
+    #[test]
+    fn acting_after_a_take_back_ends_the_chain() {
         let mut p = phase(HANDS, 0);
         play(&mut p, 0, "5S").unwrap();
-        let before = p.clone();
         play(&mut p, 1, "7S").unwrap();
         p.take_back(seat(1)).unwrap();
-        assert_eq!(p, taken_back(&before, seat(1)));
-        // Seat 1 acted after seat 0's play, so that play stays; and seat 1
-        // has nothing more to take back.
+        p.pass(seat(1)).unwrap();
         assert_eq!(p.take_back(seat(0)), Err(ActionError::NothingToTakeBack));
-        assert_eq!(p.take_back(seat(1)), Err(ActionError::NothingToTakeBack));
+        assert!(p.can_take_back(seat(1)));
+    }
+
+    /// A chain stops at the trick's lead: the trick before it stays finished.
+    #[test]
+    fn a_chain_stops_at_the_start_of_the_trick() {
+        let mut p = phase(HANDS, 0);
+        play(&mut p, 0, "9S").unwrap();
+        for s in [1, 2, 3] {
+            p.pass(seat(s)).unwrap();
+        }
+        assert!(p.undo.is_empty(), "the trick ended");
+        play(&mut p, 0, "5S").unwrap();
+        play(&mut p, 1, "7S").unwrap();
+        p.take_back(seat(1)).unwrap();
+        p.take_back(seat(0)).unwrap();
+        // Seat 3's trick-ending pass is behind the lead: not takeable.
+        assert_eq!(p.take_back(seat(3)), Err(ActionError::NothingToTakeBack));
+        assert_eq!(p.turn, seat(0));
+        assert!(p.last_trick.is_some());
     }
 
     // --- Taking back a pass (also house rule #10) --------------------------
@@ -1008,18 +1071,20 @@ mod tests {
     }
 
     #[test]
-    fn only_one_step_back_over_passes() {
+    fn take_backs_chain_over_passes() {
         let mut p = phase(HANDS, 0);
         play(&mut p, 0, "5S").unwrap();
+        let after_lead = p.clone();
         p.pass(seat(1)).unwrap();
         let before = p.clone();
         p.pass(seat(2)).unwrap();
         p.take_back(seat(2)).unwrap();
         assert_eq!(p, taken_back(&before, seat(2)));
-        // Seat 1's pass stays, and seat 2 has nothing more to take back.
-        assert_eq!(p.take_back(seat(1)), Err(ActionError::NothingToTakeBack));
-        assert_eq!(p.take_back(seat(2)), Err(ActionError::NothingToTakeBack));
         assert_eq!(p.trick.passed, [false, true, false, false]);
+        // Seat 2 has nothing more; seat 1's pass is now the newest.
+        assert_eq!(p.take_back(seat(2)), Err(ActionError::NothingToTakeBack));
+        p.take_back(seat(1)).unwrap();
+        assert_eq!(p, taken_back(&after_lead, seat(1)));
     }
 
     // --- Ambiguous plays (step 5 with several readings) --------------------

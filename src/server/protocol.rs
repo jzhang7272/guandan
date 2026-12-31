@@ -20,7 +20,8 @@ pub enum ClientMessage {
         declared: Option<Combo>,
     },
     Pass,
-    /// Take back your own play or pass while nobody has acted since
+    /// Take back your own play or pass while nobody has acted since (moves
+    /// taken back don't count, so take backs chain to the trick's lead)
     /// (GAME_PAGE_V3_SPEC.md §1). Broadcast as a State, or `Rejected` with
     /// `NothingToTakeBack`.
     TakeBack,

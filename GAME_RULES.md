@@ -308,7 +308,8 @@ each other. The same applies to every combo type.
   players until one team has both players out (see "Deal End").
 
 A player may **take back** their most recent play or pass until the next
-player acts (house rule; see "Interpretations & house rules" #10).
+player acts, and take backs can chain back to the start of the trick (house
+rule; see "Interpretations & house rules" #10).
 
 ### Announcing cards left
 
@@ -562,9 +563,11 @@ want a different variant:
    Taking it back restores exactly the state before it: the cards return to
    their hand, the trick (its best play and who has passed) is as it was,
    and it's their turn again. If a play made them go out, that is undone
-   too. A pass that **ended the trick** can't be taken back (a finished
-   trick stays finished), and neither can a play that **ended the deal**.
-   Only the most recent action can be taken back (one step). Tributes and
+   too. Take backs **chain**: once a move is taken back, the move before it
+   is the most recent again, so its player may take it back too, and so on
+   back to the trick's lead. A pass that **ended the trick** can't be taken
+   back (a finished trick stays finished, so a chain stops at the lead), and
+   neither can a play that **ended the deal**. Tributes and
    returns can't be taken back. Everyone is told when a play is taken back. Not in the
    official rules; a convenience for friendly play (see
    `GAME_PAGE_V3_SPEC.md` §1).

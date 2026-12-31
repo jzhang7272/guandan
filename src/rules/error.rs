@@ -24,9 +24,9 @@ pub enum ActionError {
     InvalidDeclaration,
     #[error("You can't pass when you are leading")]
     CannotPassWhenLeading,
-    /// TakeBack with no play of this seat's to undo: nobody has played, the
-    /// last play was someone else's, someone has acted since, or it ended
-    /// the deal (GAME_RULES.md house rule #10).
+    /// TakeBack with no play or pass of this seat's to undo: the trick's
+    /// newest move (not yet taken back) is someone else's, the trick has
+    /// none, or the last play ended the deal (GAME_RULES.md house rule #10).
     #[error("There's nothing of yours to take back")]
     NothingToTakeBack,
     #[error("You don't owe a tribute")]

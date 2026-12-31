@@ -56,7 +56,8 @@ pub enum Action {
         declared: Option<Combo>,
     },
     Pass,
-    /// Take back your own play or pass, if nobody has acted since (GAME_RULES.md
+    /// Take back your own play or pass, if nobody has acted since; moves
+    /// taken back don't count, so take backs chain to the trick's lead (GAME_RULES.md
     /// house rule #10).
     TakeBack,
     PayTribute {
