@@ -31,6 +31,10 @@ pub struct Match {
     pub(crate) state: GameState,
 }
 
+/// The size gap between the variants is harmless: a room holds one
+/// `Match`, already boxed (`RoomPhase::InDeal`), and the phase changes once
+/// per deal, so boxing `PlayPhase` too would buy nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GameState {
     Tribute(TributePhase),

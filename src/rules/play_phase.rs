@@ -33,6 +33,10 @@ pub struct PlayPhase {
     /// The seat whose play or pass was just taken back, so every client can
     /// say so. Cleared by the next play or pass.
     pub(crate) took_back: Option<SeatId>,
+    /// Every play and pass of this deal, in order; a take back removes its
+    /// entry. All of it happened face up, so it's public, but it's only given
+    /// to bots (BOTS_SPEC.md §2): clients show the current and last trick.
+    pub(crate) history: Vec<TrickEntry>,
 }
 
 /// Everything a `play` or `pass` changes, as it was just before it. (A pass
@@ -85,6 +89,7 @@ impl PlayPhase {
             deal_start,
             undo: Vec::new(),
             took_back: None,
+            history: Vec::new(),
         }
     }
 
@@ -148,6 +153,10 @@ impl PlayPhase {
         self.hands[seat.index()]
             .remove_all(cards)
             .expect("contains_all was checked above");
+        self.history.push(TrickEntry::Played {
+            seat,
+            play: chosen.clone(),
+        });
         self.trick.record_play(seat, chosen);
         self.took_back = None;
 
@@ -178,6 +187,13 @@ impl PlayPhase {
             return Err(ActionError::NothingToTakeBack);
         }
         let undo = self.undo.pop().expect("can_take_back checked it");
+        // The newest move that can be taken back is the newest move of all:
+        // anything after it would be on the undo stack above it.
+        let undone = self.history.pop();
+        debug_assert!(matches!(
+            undone,
+            Some(TrickEntry::Played { seat: s, .. } | TrickEntry::Passed { seat: s }) if s == seat
+        ));
         self.hands[seat.index()] = undo.hand;
         self.trick = undo.trick;
         self.turn = undo.turn;
@@ -219,6 +235,7 @@ impl PlayPhase {
         // (A pass that ends the trick clears them all below.)
         let undo = self.undo_point(seat);
         self.undo.push(undo);
+        self.history.push(TrickEntry::Passed { seat });
         self.trick.record_pass(seat);
         self.took_back = None;
 
@@ -876,6 +893,37 @@ mod tests {
         ));
         assert_eq!(p, before);
         assert!(p.can_take_back(seat(1)));
+    }
+
+    /// The deal's history records every play and pass, across tricks, and
+    /// a take back removes its entry.
+    #[test]
+    fn the_history_records_the_deal_and_forgets_taken_back_moves() {
+        let mut p = phase(HANDS, 0);
+        play(&mut p, 0, "9S").unwrap();
+        for s in [1, 2, 3] {
+            p.pass(seat(s)).unwrap();
+        }
+        play(&mut p, 0, "5S").unwrap();
+        play(&mut p, 1, "7S").unwrap();
+        assert_eq!(
+            p.history,
+            vec![
+                played(0, "9S", single(Rank::Nine)),
+                passed(1),
+                passed(2),
+                passed(3),
+                played(0, "5S", single(Rank::Five)),
+                played(1, "7S", single(Rank::Seven)),
+            ]
+        );
+        p.take_back(seat(1)).unwrap();
+        p.take_back(seat(0)).unwrap();
+        assert_eq!(p.history.len(), 4);
+        assert_eq!(p.history.last(), Some(&passed(3)));
+        p.pass(seat(1)).unwrap_err(); // seat 0 leads: not seat 1's turn
+        play(&mut p, 0, "5S").unwrap();
+        assert_eq!(p.history.len(), 5);
     }
 
     /// Take backs chain: once seat 1 has taken back its play, seat 0's play

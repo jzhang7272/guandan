@@ -5,7 +5,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::card::{Card, SeatId, Team};
+use super::combo::Combo;
 use super::deal::DealStart;
+use super::level::Progress;
 use super::match_::{GameState, Match};
 use super::ranking::Level;
 use super::tribute::TributePhase;
@@ -80,6 +82,17 @@ fn tribute_view(t: &TributePhase, viewer: SeatId) -> PhaseView {
         })
         .collect();
 
+    PhaseView::Tribute {
+        your_hand: t.hands[viewer.index()].cards().to_vec(),
+        level: t.level,
+        duties,
+        your_task: tribute_task(t, viewer),
+    }
+}
+
+/// What `viewer` must do in the tribute phase now, if anything.
+fn tribute_task(t: &TributePhase, viewer: SeatId) -> Option<TributeTask> {
+    let all_paid = t.all_paid();
     // Only ask the tribute rules for options when the viewer really has
     // something to do; everyone else gets `None`.
     let owes_tribute = t
@@ -90,7 +103,7 @@ fn tribute_view(t: &TributePhase, viewer: SeatId) -> PhaseView {
         && t.duties
             .iter()
             .any(|d| d.duty.receiver == viewer && d.returned.is_none());
-    let your_task = if owes_tribute {
+    if owes_tribute {
         Some(TributeTask::PayTribute {
             options: t.tribute_options(viewer),
         })
@@ -100,13 +113,80 @@ fn tribute_view(t: &TributePhase, viewer: SeatId) -> PhaseView {
         })
     } else {
         None
-    };
+    }
+}
 
-    PhaseView::Tribute {
-        your_hand: t.hands[viewer.index()].cards().to_vec(),
-        level: t.level,
-        duties,
-        your_task,
+/// What a bot in `seat` may know (BOTS_SPEC.md §2): what a human there could
+/// know by paying perfect attention. Like `view_for`, plus the deal's
+/// history and every seat's exact card count. Both are public: every play
+/// is made face up, every hand starts at 27, and the tribute moves are
+/// shown to all. Bots decide from this alone and never see the `Match`.
+// Unused outside tests until the bots arrive (BOTS_SPEC.md §8 step 3).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BotView {
+    pub(crate) seat: SeatId,
+    pub(crate) level: Level,
+    pub(crate) progress: Progress,
+    pub(crate) hand: Vec<Card>,
+    pub(crate) phase: BotPhase,
+}
+
+// Unused outside tests until the bots arrive (BOTS_SPEC.md §8 step 3).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BotPhase {
+    Tribute {
+        /// What this seat must do now, if anything.
+        task: Option<TributeTask>,
+    },
+    Playing {
+        turn: SeatId,
+        /// The play to beat and who made it; `None` = this trick has no
+        /// play yet (the turn's player leads).
+        to_beat: Option<(SeatId, Combo)>,
+        /// The trick in progress.
+        trick: Vec<TrickEntry>,
+        /// Every play and pass of the deal so far, in order.
+        history: Vec<TrickEntry>,
+        finish_order: Vec<SeatId>,
+        card_counts: [u8; 4],
+        deal_start: DealStart,
+    },
+}
+
+// Unused outside tests until the bots arrive (BOTS_SPEC.md §8 step 3).
+#[allow(dead_code)]
+pub fn bot_view_for(m: &Match, seat: SeatId) -> BotView {
+    let (hands, level, phase) = match &m.state {
+        GameState::Tribute(t) => (
+            &t.hands,
+            t.level,
+            BotPhase::Tribute {
+                task: tribute_task(t, seat),
+            },
+        ),
+        GameState::Playing(p) => (
+            &p.hands,
+            p.level,
+            BotPhase::Playing {
+                turn: p.turn,
+                to_beat: p.trick.best.as_ref().map(|(who, play)| (*who, play.combo)),
+                trick: p.trick.entries.clone(),
+                history: p.history.clone(),
+                finish_order: p.finish_order.clone(),
+                // A hand never exceeds 27 cards, so this always fits.
+                card_counts: SeatId::ALL.map(|s| p.hands[s.index()].len() as u8),
+                deal_start: p.deal_start.clone(),
+            },
+        ),
+    };
+    BotView {
+        seat,
+        level,
+        progress: m.progress.clone(),
+        hand: hands[seat.index()].cards().to_vec(),
+        phase,
     }
 }
 
@@ -259,6 +339,7 @@ mod tests {
                 },
                 undo: Vec::new(),
                 took_back: None,
+                history: Vec::new(),
             }),
         }
     }
@@ -679,6 +760,86 @@ mod tests {
         }
     }
 
+    // --- Bot views (BOTS_SPEC.md §2) ---------------------------------------
+
+    /// Like `assert_no_hidden_cards`: the hidden hands are the only Hearts,
+    /// Diamonds and Clubs in these matches.
+    fn assert_bot_sees_no_hidden_cards(view: &BotView) {
+        let text = format!("{view:?}");
+        for suit in ["Heart", "Diamond", "Club"] {
+            assert!(!text.contains(suit), "{suit} leaked into {text}");
+        }
+    }
+
+    #[test]
+    fn a_bot_sees_its_hand_exact_counts_and_the_history_but_no_other_hand() {
+        let bot_hand = hand("2S 3S 4S 5S 6S 7S 8S 9S TS JS QS KS AS 2S 3S");
+        let mut m = playing([hidden(27), hidden(11), bot_hand.clone(), hidden(0)]);
+        let GameState::Playing(p) = &mut m.state else {
+            unreachable!()
+        };
+        p.history = vec![
+            joker_single(3, "SJ"),
+            TrickEntry::Passed { seat: seat(0) },
+            joker_single(1, "BJ"),
+        ];
+        p.trick.best = Some((
+            seat(1),
+            Play {
+                cards: vec![one("BJ")],
+                combo: Combo::Single(one("BJ").face()),
+                wildcard_as: vec![],
+            },
+        ));
+
+        let view = bot_view_for(&m, seat(2));
+
+        assert_eq!(view.seat, seat(2));
+        assert_eq!(view.hand, bot_hand.cards());
+        assert_eq!(view.level, Level(Rank::Ace));
+        assert_eq!(view.progress, progress());
+        let BotPhase::Playing {
+            turn,
+            to_beat,
+            trick,
+            history,
+            card_counts,
+            finish_order,
+            ..
+        } = &view.phase
+        else {
+            panic!("expected Playing, got {:?}", view.phase);
+        };
+        assert_eq!(*turn, seat(2));
+        assert_eq!(*to_beat, Some((seat(1), Combo::Single(one("BJ").face()))));
+        assert_eq!(trick, &vec![joker_single(1, "BJ")]);
+        assert_eq!(history.len(), 3);
+        // Exact even above 10: a careful player can count them.
+        assert_eq!(*card_counts, [27, 11, 15, 0]);
+        assert_eq!(finish_order, &vec![seat(3)]);
+        assert_bot_sees_no_hidden_cards(&view);
+    }
+
+    #[test]
+    fn a_bot_gets_the_same_tribute_task_as_a_player() {
+        let m = tribute(
+            vec![duty(0, 1, Some("BJ"), None), duty(2, 3, None, None)],
+            [hidden(26), hidden(28), hand("3S 5S QS KS KS"), hidden(27)],
+        );
+        for s in 0..4 {
+            let PhaseView::Tribute { your_task, .. } = view_for(&m, seat(s)).phase else {
+                panic!("expected Tribute");
+            };
+            let view = bot_view_for(&m, seat(s));
+            assert_eq!(view.phase, BotPhase::Tribute { task: your_task });
+        }
+        let view = bot_view_for(&m, seat(2));
+        assert_eq!(view.hand, cards("3S 5S QS KS KS"));
+        // Seat 0's paid Big Joker isn't public yet; nobody's hand shows.
+        assert!(!format!("{view:?}").contains("Big"));
+        assert_bot_sees_no_hidden_cards(&view);
+    }
+
     // --- Wire fixtures -----------------------------------------------------
 
     /// Rebuilds a `Match` that should produce `expected` for `viewer`: the
@@ -753,6 +914,8 @@ mod tests {
                     .into_iter()
                     .collect(),
                 took_back: *took_back,
+                // Not part of the view.
+                history: Vec::new(),
             }),
         };
 
