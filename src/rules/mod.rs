@@ -4,7 +4,7 @@
 //! anything):
 //!
 //! ```text
-//! error → card → ranking → combo → readings → hand → trick → deal
+//! error → card → ranking → combo → readings → moves → hand → trick → deal
 //!       → play_phase → tribute → level → match_ → view
 //! ```
 
@@ -15,6 +15,7 @@ mod error;
 mod hand;
 mod level;
 mod match_;
+mod moves;
 mod play_phase;
 mod ranking;
 mod readings;
