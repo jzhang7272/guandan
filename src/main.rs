@@ -1,3 +1,4 @@
+mod bot;
 mod client_page;
 mod rules;
 mod server;
