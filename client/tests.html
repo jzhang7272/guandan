@@ -47,6 +47,7 @@ import {
 import { store } from "./js/store.js";
 import { lastDealSummary } from "./js/results.js";
 import { renderLobby } from "./js/lobby.js";
+import { rejectedText } from "./js/net.js";
 import { renderGame } from "./js/table.js";
 import { parseRoomCode, codeFromInput, routeFromPath, inviteLink, CODE_LENGTH } from "./js/home.js";
 
@@ -857,6 +858,7 @@ const STRING_SAMPLES = {
   "deal.returnPart": { from: "Alex", to: "Josey", card: "3♣" },
   "deal.returns": { parts: ["Alex → Josey 3♣"] },
   "error.withCards": { message: "That play doesn't beat the current play", cards: "9♠ 9♦" },
+  "error.doesNotBeat": { mine: "9♠ 9♦", current: "J♣ J♥" },
 };
 {
   const enKeys = Object.keys(EN).sort();
@@ -1257,6 +1259,27 @@ async function checkBots() {
   }
 }
 
+// A play that doesn't beat the trick names both plays; other card errors
+// still list just the cards tried.
+async function checkRejected() {
+  const saved = store.state;
+  try {
+    setLang("en", { save: false });
+    store.state = await (await fetch(new URL("../fixtures/state_playing.json", document.baseURI), { cache: "no-store" })).json();
+    const eights = [{ Standard: { rank: "Eight", suit: "Spade" } }, { Standard: { rank: "Eight", suit: "Heart" } }];
+    const beat = rejectedText({ code: "DoesNotBeatCurrent", message: "" }, eights);
+    ok(/^The selected play 8\S+ 8\S+ doesn't beat the current play 9\S+ 9\S+$/.test(beat), `doesn't beat names both plays: ${beat}`);
+    const invalid = rejectedText({ code: "NotAValidCombo", message: "" }, eights);
+    ok(invalid.startsWith("Those cards don't form a valid combination: 8"), `other card errors list the cards: ${invalid}`);
+    setLang("zh", { save: false });
+    const zh = rejectedText({ code: "DoesNotBeatCurrent", message: "" }, eights);
+    ok(zh.startsWith("所选的牌 8") && zh.includes("管不上当前的牌 9"), `zh doesn't beat: ${zh}`);
+  } finally {
+    setLang("en", { save: false });
+    store.state = saved;
+  }
+}
+
 // ---------- report ----------
 function report() {
   const summary = document.getElementById("summary");
@@ -1277,7 +1300,7 @@ function report() {
 }
 
 gallery();
-checkFixtures().then(checkFixturesZh).then(checkClassifiedFixture).then(checkLastDealFixtures).then(checkDealMode).then(checkBots).catch((e) => failures.push(`fixture scan crashed: ${e.stack || e}`)).finally(report);
+checkFixtures().then(checkFixturesZh).then(checkClassifiedFixture).then(checkLastDealFixtures).then(checkDealMode).then(checkBots).then(checkRejected).catch((e) => failures.push(`fixture scan crashed: ${e.stack || e}`)).finally(report);
 </script>
 </body>
 </html>

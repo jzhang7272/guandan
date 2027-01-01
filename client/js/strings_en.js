@@ -218,6 +218,8 @@ export const EN = {
   "error.CardsNotInHand": "Those cards are not in your hand",
   // A rejected play also lists the cards you tried (net.js rejectedText).
   "error.withCards": ({ message, cards }) => `${message}: ${cards}`,
+  "error.doesNotBeat": ({ mine, current }) =>
+    `The selected play ${mine} doesn't beat the current play ${current}`,
   "error.NotAValidCombo": "Those cards don't form a valid combination",
   "error.DoesNotBeatCurrent": "That play doesn't beat the current play",
   "error.InvalidDeclaration": "Those cards can't be played as the declared combination",

@@ -472,8 +472,9 @@ function showToast(text) {
 // (LANGUAGE_SPEC §4.3). A code with no string (t() → "?error.X?") falls
 // back to the server's English message.
 // Rejections about the cards you just tried to play also list those cards,
-// strongest first like your hand, e.g. "That play doesn't beat the current
-// play: 9♠ 9♦".
+// strongest first like your hand, e.g. "Those cards don't form a valid
+// combination: 9♠ 8♦". "Doesn't beat" names both plays: "The selected play
+// 9♠ 9♦ doesn't beat the current play J♣ J♥".
 const CARD_ERRORS = new Set(["NotAValidCombo", "DoesNotBeatCurrent", "InvalidDeclaration", "CardsNotInHand"]);
 
 export function rejectedText(msg, cards = lastPlayCards) {
@@ -483,9 +484,24 @@ export function rejectedText(msg, cards = lastPlayCards) {
   if (CARD_ERRORS.has(msg.code) && Array.isArray(cards) && cards.length > 0) {
     const level = store.state?.room?.InGame?.phase?.Playing?.level ?? store.lastLevel ?? null;
     const list = sortHand(cards, level).map(cardLabel).join(" ");
+    const current = msg.code === "DoesNotBeatCurrent" ? currentPlayCards() : null;
+    if (current) {
+      const shown = sortHand(current, level).map(cardLabel).join(" ");
+      return t("error.doesNotBeat", { mine: list, current: shown });
+    }
     return t("error.withCards", { message: text, cards: list });
   }
   return text;
+}
+
+// The cards of the play to beat in the trick under way, or null.
+function currentPlayCards() {
+  const trick = playingOf(store.state)?.trick ?? [];
+  for (let i = trick.length - 1; i >= 0; i--) {
+    const cards = trick[i]?.Played?.play?.cards;
+    if (Array.isArray(cards)) return cards;
+  }
+  return null;
 }
 
 // A game notice on the felt (table.js draws store.notice): neutral, not an

@@ -204,6 +204,7 @@ export const ZH = {
   "error.InvalidDeclaration": "这些牌不能按所选牌型打出",
   "error.CannotPassWhenLeading": "首家出牌时不能过",
   "error.withCards": ({ message, cards }) => `${message}：${cards}`,
+  "error.doesNotBeat": ({ mine, current }) => `所选的牌 ${mine} 管不上当前的牌 ${current}`,
   "error.NothingToTakeBack": "没有可以悔的牌",
   "error.NotATributePayer": "你不需要进贡",
   "error.AlreadyPaid": "你已经进贡过了",
