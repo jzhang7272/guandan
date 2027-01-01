@@ -14,12 +14,23 @@ use crate::rules::{
 
 use super::Style;
 use super::easy;
+use super::medium::{self, Budget};
 
 /// A bot: what it does given its view, or `None` with nothing to do.
 pub type Policy = fn(&BotView, &mut StdRng) -> Option<Action>;
 
 pub fn easy_policy(view: &BotView, _rng: &mut StdRng) -> Option<Action> {
     easy::decide(view, &Style::default())
+}
+
+/// Medium with a fixed number of playouts per searched decision (no clock,
+/// so games are repeatable).
+pub fn medium_policy<const PLAYOUTS: usize>(view: &BotView, rng: &mut StdRng) -> Option<Action> {
+    let budget = Budget {
+        playouts: PLAYOUTS,
+        deadline: None,
+    };
+    medium::decide(view, &Style::default(), &budget, rng)
 }
 
 /// The baseline: any legal move, at random (passing counts as one).
@@ -153,6 +164,25 @@ pub fn play(policies: [Policy; 4], deals: usize, seed: u64) -> Tally {
     tally
 }
 
+/// `play`, split over the Mac's cores: `chunks` independent runs of
+/// `deals / chunks` deals each, with seeds derived from `seed`.
+pub fn play_parallel(policies: [Policy; 4], deals: usize, seed: u64, chunks: usize) -> Tally {
+    let per = deals / chunks;
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = (0..chunks)
+            .map(|i| scope.spawn(move || play(policies, per, seed * 1000 + i as u64)))
+            .collect();
+        let mut total = Tally::default();
+        for run in runs {
+            let t = run.join().expect("an arena run panicked");
+            total.deals += t.deals;
+            total.a_won += t.a_won;
+            total.a_points += t.a_points;
+        }
+        total
+    })
+}
+
 /// The seat that must act now, and its view: the player whose turn it is,
 /// or, during tribute, the first seat that owes a card.
 fn next_to_act(m: &Match) -> (SeatId, BotView) {
@@ -178,6 +208,11 @@ mod tests {
     fn easy_bots_play_legal_moves_through_many_deals() {
         let tally = play([easy_policy; 4], 30, 1);
         assert_eq!(tally.deals, 30);
+    }
+
+    #[test]
+    fn medium_bots_play_legal_moves() {
+        play([medium_policy::<8>; 4], 6, 6);
     }
 
     #[test]
@@ -289,5 +324,118 @@ mod tests {
             (a.a_points - b.a_points) as f64 / (2 * deals) as f64
         );
         assert!(easy_rate > 0.8, "Easy won only {:.1}%", 100.0 * easy_rate);
+    }
+
+    /// Medium against Easy, each team in both seatings on the same seeds.
+    /// `cargo test --release medium_beats_easy -- --ignored --nocapture`;
+    /// `MEDIUM_DEALS` sets the deals per seating (default 400).
+    fn medium_vs_easy(medium: Policy) -> f64 {
+        let deals = std::env::var("MEDIUM_DEALS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(400);
+        let chunks = 8;
+        let first = play_parallel([medium, easy_policy, medium, easy_policy], deals, 7, chunks);
+        let second = play_parallel([easy_policy, medium, easy_policy, medium], deals, 7, chunks);
+        let n = first.deals + second.deals;
+        let won = first.a_won + (second.deals - second.a_won);
+        let rate = won as f64 / n as f64;
+        println!(
+            "Medium won {:.1}% of deals ({won} / {n}); points per deal {:+.3}",
+            100.0 * rate,
+            (first.a_points - second.a_points) as f64 / n as f64
+        );
+        rate
+    }
+
+    #[test]
+    #[ignore]
+    fn medium_beats_easy() {
+        for (playouts, policy) in [
+            (20, medium_policy::<20> as Policy),
+            (60, medium_policy::<60>),
+            (150, medium_policy::<150>),
+        ] {
+            print!("{playouts} playouts: ");
+            medium_vs_easy(policy);
+        }
+    }
+
+    /// One budget only, for quick tuning: `cargo test --release
+    /// medium_60_beats_easy -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn medium_60_beats_easy() {
+        medium_vs_easy(medium_policy::<60>);
+    }
+
+    /// How much CPU Medium's decisions take: 3 Medium bots and an Easy one
+    /// (standing in for the human), timing every Medium decision.
+    /// `cargo test --release medium_cpu -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn medium_cpu() {
+        use std::time::{Duration, Instant};
+        let mut rng = StdRng::seed_from_u64(10);
+        let mut all: Vec<Duration> = Vec::new();
+        let mut searched: Vec<Duration> = Vec::new();
+        let mut playouts = 0usize;
+        let mut progress = Progress::default();
+        let mut last: Option<DealResult> = None;
+        let deals = 60;
+        let budget = Budget {
+            playouts: 60,
+            deadline: None,
+        };
+        for _ in 0..deals {
+            let hands = deal_for(DealMode::Random, progress.deal_level(), &mut rng);
+            let mut m = Match::from_deal(progress.clone(), last.clone(), hands, &mut rng);
+            let end = loop {
+                let (seat, view) = next_to_act(&m);
+                let action = if seat.index() == 0 {
+                    easy_policy(&view, &mut rng).unwrap()
+                } else {
+                    let start = Instant::now();
+                    let found =
+                        medium::decide_searched(&view, &Style::default(), &budget, &mut rng)
+                            .unwrap();
+                    let took = start.elapsed();
+                    all.push(took);
+                    if found.searched {
+                        searched.push(took);
+                        playouts += found.playouts;
+                    }
+                    found.action
+                };
+                if let ActionOutcome::DealOver(end) = m.apply(seat, action).unwrap() {
+                    break end;
+                }
+            };
+            progress = end.summary.after.clone();
+            last = Some(end.summary.result.clone());
+            if end.summary.match_winner.is_some() {
+                progress = Progress::default();
+                last = None;
+            }
+        }
+        let total: Duration = all.iter().sum();
+        let search_total: Duration = searched.iter().sum();
+        searched.sort();
+        let pct = |p: f64| searched[((searched.len() - 1) as f64 * p) as usize];
+        println!(
+            "{} Medium decisions over {deals} deals, {} searched ({:.0}%)",
+            all.len(),
+            searched.len(),
+            100.0 * searched.len() as f64 / all.len() as f64
+        );
+        println!(
+            "searched: mean {:?}, median {:?}, 99th pct {:?}, max {:?}; {:?} per playout",
+            search_total / searched.len() as u32,
+            pct(0.5),
+            pct(0.99),
+            searched[searched.len() - 1],
+            search_total / playouts as u32
+        );
+        println!("Medium CPU per deal (3 seats): {:?}", total / deals);
     }
 }

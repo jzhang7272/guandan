@@ -31,7 +31,7 @@ pub(crate) mod test_util;
 // crate, so there is no external user), so this list only holds what they
 // use today. When your task starts using another `rules` item from outside,
 // add it here rather than reaching into the submodule path.
-pub use card::{Card, Face, JokerColor, Rank, SeatId, Suit, Team};
+pub use card::{Card, Face, JokerColor, Rank, SeatId, Suit, Team, full_deck};
 pub use combo::{Bomb, Combo, Play, beats, bomb_tier};
 pub use deal::{DealMode, DealResult, deal_for};
 pub use error::ActionError;
@@ -47,8 +47,6 @@ pub use view::{BotPhase, BotView, MatchView, TributeTask, bot_view_for, view_for
 // non-test code starts using one of them, move it into the list above and
 // delete it here (a duplicate re-export is a compile error).
 #[cfg(test)]
-pub use card::full_deck;
-#[cfg(test)]
 pub(crate) use deal::is_balanced;
 #[cfg(test)]
 pub use deal::{DealStart, Exchange};
@@ -61,6 +59,7 @@ pub use match_::GameState;
 #[cfg(test)]
 pub use ranking::is_level_card;
 #[cfg(test)]
-pub use trick::{CompletedTrick, TrickEntry};
+pub use trick::CompletedTrick;
+pub use trick::TrickEntry;
 #[cfg(test)]
 pub use view::{CardCount, DutyView, PhaseView};

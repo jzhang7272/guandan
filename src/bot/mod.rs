@@ -8,7 +8,13 @@ use crate::rules::{Action, BotPhase, BotView, TributeTask, legal_plays};
 #[cfg(test)]
 mod arena;
 pub mod easy;
+// Medium plays only in tests and the arena until the Room runs it
+// (BOTS_SPEC.md §8 step 6).
+#[allow(dead_code)]
+pub mod medium;
 pub mod plan;
+#[allow(dead_code)]
+pub mod sim;
 
 /// A bot seat's difficulty (BOTS_SPEC.md §1). On the wire a bare string,
 /// e.g. `"Easy"`.

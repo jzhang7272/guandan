@@ -37,18 +37,42 @@ pub fn decide(view: &BotView, style: &Style) -> Option<Action> {
             if *turn != view.seat {
                 return None;
             }
-            let table = Table {
-                seat: view.seat,
-                level: view.level,
-                counts: *card_counts,
-                style,
-            };
             let plan = plan_hand(&view.hand, view.level);
-            Some(match to_beat {
-                None => table.lead(&plan),
-                Some((who, combo)) => table.follow(&view.hand, &plan, *who, combo),
-            })
+            let to_beat = to_beat.as_ref().map(|(who, combo)| (*who, combo));
+            Some(choose_play(
+                view.seat,
+                view.level,
+                *card_counts,
+                style,
+                &view.hand,
+                &plan,
+                to_beat,
+            ))
         }
+    }
+}
+
+/// The rules bot's play for `seat` holding `hand` (planned as `plan`):
+/// `to_beat` is the trick's play to beat and who made it. The core of
+/// `decide`, also used by the simulations, which keep plans between turns.
+pub(super) fn choose_play(
+    seat: SeatId,
+    level: Level,
+    counts: [u8; 4],
+    style: &Style,
+    hand: &[Card],
+    plan: &Plan,
+    to_beat: Option<(SeatId, &Combo)>,
+) -> Action {
+    let table = Table {
+        seat,
+        level,
+        counts,
+        style,
+    };
+    match to_beat {
+        None => table.lead(plan),
+        Some((who, combo)) => table.follow(hand, plan, who, combo),
     }
 }
 
@@ -72,7 +96,7 @@ fn best_to_give(view: &BotView, options: &[Card], prefer_low: bool) -> Card {
 }
 
 /// `hand` minus one copy of each card in `cards`.
-fn without(hand: &[Card], cards: &[Card]) -> Vec<Card> {
+pub(super) fn without(hand: &[Card], cards: &[Card]) -> Vec<Card> {
     let mut rest = hand.to_vec();
     for card in cards {
         if let Some(at) = rest.iter().position(|c| c == card) {
@@ -98,7 +122,7 @@ fn play_legal(play: &Play) -> Action {
 
 /// How strong a combo is within its type, roughly 0–14 (bombs above all).
 /// Only for choosing among the bot's own options.
-fn strength(combo: &Combo, level: Level) -> u8 {
+pub(super) fn strength(combo: &Combo, level: Level) -> u8 {
     match *combo {
         Combo::Single(face) | Combo::Pair(face) => face_value(face, level),
         Combo::Triple(rank) | Combo::FullHouse { triple: rank } => {
@@ -113,7 +137,7 @@ fn strength(combo: &Combo, level: Level) -> u8 {
 
 /// Strong enough that the bot expects to win the trick with it: bombs,
 /// jokers and level cards, and runs topped by an Ace.
-fn is_control(combo: &Combo, level: Level) -> bool {
+pub(super) fn is_control(combo: &Combo, level: Level) -> bool {
     matches!(combo, Combo::Bomb(_)) || strength(combo, level) >= 12
 }
 

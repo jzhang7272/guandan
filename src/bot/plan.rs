@@ -9,7 +9,9 @@
 //! Natural straight flushes are tried separately. Last, pairs are attached
 //! to triples as full houses, since each one saves a play.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::rules::{
     Bomb, Card, Combo, Face, JokerColor, Level, Rank, Suit, face_value, is_wildcard, readings,
@@ -233,11 +235,12 @@ impl Cards {
         for (r, pool) in pools.iter().enumerate() {
             counts[r] = pool.len() as u8;
         }
-        let mut search = Search {
-            level: self.level,
-            memo: HashMap::new(),
-        };
-        let shapes = search.best(counts, self.wildcards as u8);
+        let shapes = MEMO.with_borrow_mut(|memo| {
+            if memo.len() > MEMO_LIMIT {
+                memo.clear();
+            }
+            Search { memo }.best(counts, self.wildcards as u8, self.level)
+        });
         pieces.extend(self.concretize(&shapes, &mut pools));
         merge_full_houses(&mut pieces, self.level);
         Plan { pieces }
@@ -253,7 +256,7 @@ impl Cards {
         order.sort_by_key(|s| matches!(s.combo, Combo::Straight { .. }));
         for shape in order {
             let mut cards = Vec::new();
-            for &(r, n) in &shape.naturals {
+            for (r, n) in shape.naturals.iter() {
                 if matches!(shape.combo, Combo::Straight { .. }) {
                     // One per rank, avoiding five of one suit.
                     let pick = pick_for_straight(&pools[r], &cards);
@@ -299,6 +302,9 @@ fn pick_for_straight(pool: &[Card], picked: &[Card]) -> usize {
 /// came out all one suit is a straight flush), use a bomb reading, and as a
 /// last resort split the cards into singles, so a plan is always playable.
 fn checked(combo: Combo, cards: Vec<Card>, level: Level) -> Vec<Planned> {
+    if !needs_full_check(&combo, &cards, level) && !cfg!(debug_assertions) {
+        return vec![Planned { combo, cards }];
+    }
     let found = readings(&cards, level);
     if found.iter().any(|p| p.combo == combo) {
         return vec![Planned { combo, cards }];
@@ -316,6 +322,23 @@ fn checked(combo: Combo, cards: Vec<Card>, level: Level) -> Vec<Planned> {
             cards: vec![card],
         })
         .collect()
+}
+
+/// Whether the rules might not read `cards` as `combo`. The search only
+/// builds valid shapes, and the rules read them as built, except a straight
+/// whose real cards are all one suit (with or without wildcards): the rules
+/// read that as a straight flush only. Only that case needs the (slow) full
+/// check; debug builds check everything.
+fn needs_full_check(combo: &Combo, cards: &[Card], level: Level) -> bool {
+    if !matches!(combo, Combo::Straight { .. }) {
+        return false;
+    }
+    let mut suits = cards.iter().filter_map(|&c| match c {
+        Card::Standard { suit, .. } if !is_wildcard(c, level) => Some(suit),
+        _ => None,
+    });
+    let first = suits.next();
+    suits.all(|s| Some(s) == first)
 }
 
 /// Pairs become full houses with triples: lowest with lowest. High pairs
@@ -344,7 +367,8 @@ fn merge_full_houses(pieces: &mut Vec<Planned>, level: Level) {
         cards.extend(pieces[p].cards.iter().copied());
         cards.sort();
         let combo = Combo::FullHouse { triple };
-        if readings(&cards, level).iter().any(|r| r.combo == combo) {
+        // Always a full house: the pair is below level cards and jokers.
+        if !cfg!(debug_assertions) || readings(&cards, level).iter().any(|r| r.combo == combo) {
             pieces[t] = Planned { combo, cards };
             merged.push(p);
         }
@@ -357,18 +381,75 @@ fn merge_full_houses(pieces: &mut Vec<Planned>, level: Level) {
 
 /// A combo in the abstract: which ranks (and how many of each) it uses,
 /// and how many wildcards.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 struct Shape {
     combo: Combo,
-    naturals: Vec<(usize, u8)>,
+    naturals: Naturals,
     wild: u8,
 }
 
+/// Up to five (rank index, count) pairs, kept inline: the search makes
+/// many of these, and a heap list each time was most of its cost.
+#[derive(Clone, Copy, Debug, Default)]
+struct Naturals {
+    items: [(u8, u8); 5],
+    len: u8,
+}
+
+impl Naturals {
+    fn push(&mut self, rank_index: usize, count: u8) {
+        self.items[self.len as usize] = (rank_index as u8, count);
+        self.len += 1;
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (usize, u8)> + '_ {
+        self.items[..self.len as usize]
+            .iter()
+            .map(|&(r, n)| (r as usize, n))
+    }
+}
+
+/// Best cost and first shape, per (counts, wildcards, Ace-low stage).
+/// Neither depends on the level or on which cards they are, so one memo
+/// serves every hand: it is kept per thread and reused across calls, which
+/// makes planning a hand the bot has already half-seen nearly free.
+type Memo = HashMap<u64, (i32, Option<Shape>), BuildHasherDefault<KeyHasher>>;
+
+/// Entries kept before the memo starts over (about 40 bytes each). A
+/// bigger memo measured no faster.
+const MEMO_LIMIT: usize = 50_000;
+
+thread_local! {
+    static MEMO: RefCell<Memo> = RefCell::new(Memo::default());
+}
+
+/// A fast hasher for the memo's keys (already well-mixed `u64`s).
+#[derive(Default)]
+struct KeyHasher(u64);
+
+impl Hasher for KeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+}
+
 /// The memoized search over rank counts.
-struct Search {
-    level: Level,
-    /// Best cost and first shape, per (counts, wildcards, Ace-low stage).
-    memo: HashMap<u64, (i32, Option<Shape>)>,
+struct Search<'m> {
+    memo: &'m mut Memo,
 }
 
 /// What each shape costs the plan. Bombs cost nothing: they're plays, but
@@ -390,36 +471,36 @@ fn key(counts: &[u8; 13], wild: u8, ace_stage: bool) -> u64 {
     (k << 3) | (u64::from(wild) << 1) | u64::from(ace_stage)
 }
 
-impl Search {
+impl Search<'_> {
     /// The best list of shapes for these counts.
-    fn best(&mut self, counts: [u8; 13], wild: u8) -> Vec<Shape> {
+    fn best(&mut self, counts: [u8; 13], wild: u8, level: Level) -> Vec<Shape> {
         self.solve(counts, wild, true);
         let mut out = Vec::new();
         let (mut counts, mut wild, mut stage) = (counts, wild, true);
         loop {
-            let (_, choice) = self.memo[&key(&counts, wild, stage)].clone();
+            let (_, choice) = self.memo[&key(&counts, wild, stage)];
             match choice {
                 None if stage => stage = false,
                 None => {
                     // Wildcards left over are level cards on their own.
-                    let face = Face::Rank(self.level.0);
+                    let face = Face::Rank(level.0);
                     match wild {
                         0 => {}
                         1 => out.push(Shape {
                             combo: Combo::Single(face),
-                            naturals: vec![],
+                            naturals: Naturals::default(),
                             wild: 1,
                         }),
                         _ => out.push(Shape {
                             combo: Combo::Pair(face),
-                            naturals: vec![],
+                            naturals: Naturals::default(),
                             wild: 2,
                         }),
                     }
                     break;
                 }
                 Some(shape) => {
-                    for &(r, n) in &shape.naturals {
+                    for (r, n) in shape.naturals.iter() {
                         counts[r] -= n;
                     }
                     wild -= shape.wild;
@@ -439,12 +520,12 @@ impl Search {
         counts: &[u8; 13],
         wild: u8,
     ) -> Option<Shape> {
-        let mut naturals = Vec::new();
+        let mut naturals = Naturals::default();
         let mut used_wild = 0u8;
         for &(r, need) in needs {
             let take = counts[r].min(need);
             if take > 0 {
-                naturals.push((r, take));
+                naturals.push(r, take);
             }
             used_wild += need - take;
         }
@@ -472,18 +553,18 @@ impl Search {
             // start at the lowest rank, so they're tried first, here.
             best = (self.solve(counts, wild, false), None);
             if counts[12] > 0 || wild > 0 {
-                let straight: Vec<(usize, u8)> = [12, 0, 1, 2, 3].map(|r| (r, 1)).to_vec();
-                let tube: Vec<(usize, u8)> = [12, 0, 1].map(|r| (r, 2)).to_vec();
-                let plate: Vec<(usize, u8)> = [12, 0].map(|r| (r, 3)).to_vec();
+                let straight = [12, 0, 1, 2, 3].map(|r| (r, 1));
+                let tube = [12, 0, 1].map(|r| (r, 2));
+                let plate = [12, 0].map(|r| (r, 3));
                 for (combo, needs) in [
-                    (Combo::Straight { top: Rank::Five }, straight),
-                    (Combo::Tube { top: Rank::Three }, tube),
-                    (Combo::Plate { top: Rank::Two }, plate),
+                    (Combo::Straight { top: Rank::Five }, &straight[..]),
+                    (Combo::Tube { top: Rank::Three }, &tube[..]),
+                    (Combo::Plate { top: Rank::Two }, &plate[..]),
                 ] {
                     if counts[12] == 0 {
                         continue; // an Ace-low run needs a real Ace here
                     }
-                    options.extend(self.fit(combo, &needs, &counts, wild));
+                    options.extend(self.fit(combo, needs, &counts, wild));
                 }
             }
         } else {
@@ -508,21 +589,21 @@ impl Search {
                 }
             }
             if anchor + 4 <= 12 {
-                let needs: Vec<(usize, u8)> = (anchor..anchor + 5).map(|r| (r, 1)).collect();
+                let needs: [(usize, u8); 5] = std::array::from_fn(|i| (anchor + i, 1));
                 let combo = Combo::Straight {
                     top: rank_at(anchor + 4),
                 };
                 options.extend(self.fit(combo, &needs, &counts, wild));
             }
             if anchor + 2 <= 12 {
-                let needs: Vec<(usize, u8)> = (anchor..anchor + 3).map(|r| (r, 2)).collect();
+                let needs: [(usize, u8); 3] = std::array::from_fn(|i| (anchor + i, 2));
                 let combo = Combo::Tube {
                     top: rank_at(anchor + 2),
                 };
                 options.extend(self.fit(combo, &needs, &counts, wild));
             }
             if anchor < 12 {
-                let needs: Vec<(usize, u8)> = (anchor..anchor + 2).map(|r| (r, 3)).collect();
+                let needs: [(usize, u8); 2] = std::array::from_fn(|i| (anchor + i, 3));
                 let combo = Combo::Plate {
                     top: rank_at(anchor + 1),
                 };
@@ -532,7 +613,7 @@ impl Search {
 
         for shape in options {
             let mut rest = counts;
-            for &(r, n) in &shape.naturals {
+            for (r, n) in shape.naturals.iter() {
                 rest[r] -= n;
             }
             let total = cost(&shape.combo) + self.solve(rest, wild - shape.wild, ace_stage);
@@ -540,7 +621,7 @@ impl Search {
                 best = (total, Some(shape));
             }
         }
-        self.memo.insert(k, best.clone());
+        self.memo.insert(k, best);
         best.0
     }
 }
@@ -645,6 +726,36 @@ mod tests {
         let hand = cards("SJ BJ BJ");
         let plan = plan_hand(&hand, level(Rank::Two));
         assert_eq!(plan.pieces.len(), 2);
+    }
+
+    #[test]
+    fn one_suit_straights_get_the_full_check() {
+        let level = level(Rank::Queen);
+        let straight = |top| Combo::Straight { top };
+        // Four hearts and a wildcard: only a straight flush.
+        assert!(needs_full_check(
+            &straight(Rank::Nine),
+            &cards("5H 6H 8H 9H QH"),
+            level
+        ));
+        assert!(needs_full_check(
+            &straight(Rank::Nine),
+            &cards("5H 6H 7H 8H 9H"),
+            level
+        ));
+        assert!(!needs_full_check(
+            &straight(Rank::Nine),
+            &cards("5H 6S 8H 9H QH"),
+            level
+        ));
+        assert!(!needs_full_check(
+            &Combo::Pair(Face::Rank(Rank::Five)),
+            &cards("5H 5H"),
+            level
+        ));
+        // And the plan for such a hand is a bomb, not a straight.
+        let plan = plan_hand(&cards("5H 6H 8H 9H QH"), level);
+        assert!(plan.pieces.iter().all(|p| p.combo != straight(Rank::Nine)));
     }
 
     #[test]
