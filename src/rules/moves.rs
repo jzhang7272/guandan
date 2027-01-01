@@ -16,10 +16,6 @@
 //! Every play returned is one `readings` accepts for exactly those cards,
 //! with the same `wildcard_as` (checked by the tests below).
 
-// Nothing outside the tests calls this until the bots do (BOTS_SPEC.md §8
-// step 3); remove this then.
-#![allow(dead_code)]
-
 use super::card::{Card, Face, JokerColor, Rank, Suit};
 use super::combo::{Bomb, Combo, Play, beats};
 use super::ranking::{Level, is_wildcard};

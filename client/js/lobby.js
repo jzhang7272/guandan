@@ -185,14 +185,43 @@ function renderSpot(seat, s, lobby) {
   const info = s.seats?.[seat] || { display_name: null, connected: false };
   const dir = el("span", { class: "spot-dir" }, seatDirection(seat));
 
+  // A bot (BOTS_SPEC.md §3.3): its level, always ready, and a remove button.
+  // Anyone may add or remove one, even between deals.
+  if (info.bot) {
+    return el("div", { class: "lobby-spot is-bot" },
+      el("div", { class: "spot-who" },
+        dir,
+        el("div", { class: "spot-name" },
+          el("span", { class: "spot-name-text" }, t("bot.short")),
+          el("span", { class: "spot-bot-level" }, t(`bot.level.${info.bot}`)))),
+      el("div", { class: "spot-end" },
+        el("span", { class: "spot-tick", title: t("lobby.ready"), "aria-label": t("lobby.ready") }, "✓"),
+        el("button", {
+          type: "button",
+          class: "spot-remove",
+          title: t("lobby.removeBot"),
+          "aria-label": t("lobby.removeBot"),
+          onClick: () => send({ type: "SetBot", seat, level: null }),
+        }, "×")));
+  }
+
   if (!info.display_name) {
     // Seats are locked between the deals of a match (the next deal's tribute
-    // depends on who finished where): no "Sit here" then.
+    // depends on who finished where): no "Sit here" then, but a bot may
+    // still fill the seat. Only Easy bots exist so far.
+    const addBot = el("button", {
+      type: "button",
+      class: "spot-add-bot",
+      title: t("lobby.addBotTitle"),
+      onClick: () => send({ type: "SetBot", seat, level: "Easy" }),
+    }, t("lobby.addBot"));
     return el("div", { class: "lobby-spot is-empty" },
       dir,
-      lobby.seats_locked
-        ? el("span", { class: "muted" }, t("lobby.empty"))
-        : el("button", { type: "button", onClick: () => send({ type: "ChooseSeat", seat }) }, t("lobby.sitHere")));
+      el("div", { class: "spot-actions" },
+        lobby.seats_locked
+          ? el("span", { class: "muted" }, t("lobby.empty"))
+          : el("button", { type: "button", onClick: () => send({ type: "ChooseSeat", seat }) }, t("lobby.sitHere")),
+        addBot));
   }
 
   const isYou = seat === s.your_seat;
@@ -219,7 +248,7 @@ function renderReadyCard(s, lobby) {
   const ready = lobby.ready || [];
   const isReady = !!ready[you];
 
-  const occupied = [0, 1, 2, 3].filter((i) => seats[i]?.display_name);
+  const occupied = [0, 1, 2, 3].filter((i) => seats[i]?.display_name || seats[i]?.bot);
   const empty = 4 - occupied.length;
   // Not-ready players in seat order, with you ("you") last.
   const notReady = occupied.filter((i) => !ready[i] && i !== you).map((i) => seatName(seats, i));

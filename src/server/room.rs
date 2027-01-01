@@ -18,13 +18,18 @@ use super::protocol::{
     ClientMessage, LobbyView, RedactedState, RejectCode, RoomView, SeatInfo, ServerMessage,
     SessionError,
 };
+use crate::bot::{self, BotLevel};
 use crate::rules::{
-    Action, ActionError, ActionOutcome, Card, DealEnd, DealMode, DealResult, Level, Match,
-    Progress, SeatId, Team, deal_for, readings, view_for,
+    Action, ActionError, ActionOutcome, BotPhase, Card, DealEnd, DealMode, DealResult, Level,
+    Match, Progress, SeatId, Team, bot_view_for, deal_for, readings, view_for,
 };
 
 /// Longest allowed display name, in characters, after trimming (§6).
 const MAX_NAME_CHARS: usize = 20;
+
+/// How long a bot waits before each move, in milliseconds: about a second,
+/// varied, so people can follow (BOTS_SPEC.md §1, §4).
+const BOT_PAUSE_MS: std::ops::RangeInclusive<u64> = 700..=1500;
 
 /// Assigned by `ws.rs` per accepted WebSocket (an `AtomicU64` counter).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -61,8 +66,21 @@ pub struct Room {
     /// (including right after creation), cleared by any successful `Join`
     /// (LOBBY_FLOW_SPEC.md §5.3).
     close_at: Option<Instant>,
+    /// A bot's next move, waiting out its pause (BOTS_SPEC.md §4).
+    bot_due: Option<BotDue>,
+    /// Bumped by every broadcast, i.e. every change anyone can see. A bot
+    /// move planned for an older version is stale (someone took back, a
+    /// player reconnected…) and is planned again.
+    version: u64,
     rng: StdRng,
     timings: RoomTimings,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BotDue {
+    at: Instant,
+    seat: SeatId,
+    version: u64,
 }
 
 /// Injectable so tests can use short values (with `tokio::time::pause()`).
@@ -115,6 +133,16 @@ pub struct SeatSlot {
     session_token: Option<String>,
     /// `Some` = connected.
     connection: Option<ConnectionId>,
+    /// `Some` = a bot sits here: no name, token or connection
+    /// (BOTS_SPEC.md §3.1).
+    bot: Option<BotLevel>,
+}
+
+impl SeatSlot {
+    /// Held by a player (connected or not) or a bot.
+    fn is_occupied(&self) -> bool {
+        self.session_token.is_some() || self.bot.is_some()
+    }
 }
 
 impl Room {
@@ -128,6 +156,8 @@ impl Room {
             deal_mode: DealMode::default(),
             phase: RoomPhase::Lobby(Lobby::default()),
             close_at: None,
+            bot_due: None,
+            version: 0,
             rng,
             timings,
         }
@@ -145,11 +175,13 @@ impl Room {
                     Some(event) => self.handle(event),
                     None => break,
                 },
+                _ = sleep_until_opt(self.bot_due.map(|due| due.at)) => self.bot_act(),
                 _ = sleep_until_opt(self.close_at) => {
                     tracing::info!("nobody came back: closing the room");
                     break;
                 }
             }
+            self.schedule_bot();
         }
     }
 
@@ -218,6 +250,10 @@ impl Room {
                 declaring,
                 deal_mode,
             } => self.update_settings(id, team_levels, declaring, deal_mode),
+            ClientMessage::SetBot {
+                seat: target,
+                level,
+            } => self.set_bot(id, target, level),
             ClientMessage::NewMatch => self.new_match(id),
             ClientMessage::ResetDeal => self.reset_deal(id),
             ClientMessage::Classify { request_id, cards } => self.classify(id, request_id, &cards),
@@ -267,10 +303,10 @@ impl Room {
             self.reclaim(seat, id);
             seat
         } else {
-            // 4. A new seat: the lowest one nobody holds.
+            // 4. A new seat: the lowest one nobody (and no bot) holds.
             let free = SeatId::ALL
                 .into_iter()
-                .find(|seat| self.seats[seat.index()].session_token.is_none());
+                .find(|seat| !self.seats[seat.index()].is_occupied());
             let Some(seat) = free else {
                 self.reject(id, SessionError::NoSeatsAvailable);
                 return;
@@ -404,7 +440,8 @@ impl Room {
     /// (or becomes) unlocked: lobby seats only exist while connected (§5.1).
     fn free_disconnected_seats(&mut self) {
         for slot in &mut self.seats {
-            if slot.connection.is_none() {
+            // Bots never connect, and stay.
+            if slot.connection.is_none() && slot.bot.is_none() {
                 *slot = SeatSlot::default();
             }
         }
@@ -431,8 +468,8 @@ impl Room {
             self.reject(id, SessionError::SeatsLocked);
             return;
         }
-        // "Occupied" = the seat has a token, which includes your own seat.
-        if self.seats[target.index()].session_token.is_some() {
+        // "Occupied" = a token (including your own seat) or a bot.
+        if self.seats[target.index()].is_occupied() {
             self.reject(id, SessionError::SeatTaken);
             return;
         }
@@ -499,8 +536,11 @@ impl Room {
         let RoomPhase::Lobby(lobby) = &self.phase else {
             return;
         };
-        let all_seated = self.seats.iter().all(|slot| slot.session_token.is_some());
-        if all_seated && lobby.ready.iter().all(|&ready| ready) {
+        let all_seated = self.seats.iter().all(SeatSlot::is_occupied);
+        let all_ready = SeatId::ALL
+            .into_iter()
+            .all(|seat| self.is_ready(lobby, seat));
+        if all_seated && all_ready {
             tracing::info!("all 4 players are ready: starting a deal");
             let level = self.table.progress.deal_level();
             let hands = deal_for(self.deal_mode, level, &mut self.rng);
@@ -511,6 +551,109 @@ impl Room {
                 &mut self.rng,
             );
             self.phase = RoomPhase::InDeal(Box::new(m));
+        }
+    }
+
+    /// Bots are always ready.
+    fn is_ready(&self, lobby: &Lobby, seat: SeatId) -> bool {
+        lobby.ready[seat.index()] || self.seats[seat.index()].bot.is_some()
+    }
+
+    /// Adds, changes or removes the bot in `target` (BOTS_SPEC.md §3.2).
+    /// A human's seat, connected or not, can't be given to a bot. Nobody is
+    /// un-readied; if everyone else is ready, the last bot starts the deal.
+    fn set_bot(&mut self, id: ConnectionId, target: SeatId, level: Option<BotLevel>) {
+        if !matches!(self.phase, RoomPhase::Lobby(_)) {
+            self.reject(id, SessionError::NotInLobby);
+            return;
+        }
+        let slot = &mut self.seats[target.index()];
+        if slot.session_token.is_some() {
+            self.reject(id, SessionError::SeatTaken);
+            return;
+        }
+        if level.is_some_and(|level| !level.is_available()) {
+            self.reject(id, SessionError::BotUnavailable);
+            return;
+        }
+        slot.bot = level;
+        if let RoomPhase::Lobby(lobby) = &mut self.phase {
+            // A seat's own flag means nothing for a bot; clear it so a
+            // removed bot doesn't leave a "ready" empty seat behind.
+            lobby.ready[target.index()] = false;
+        }
+        self.maybe_start();
+        self.broadcast();
+    }
+
+    // ---- Bots (BOTS_SPEC.md §4) ----
+
+    /// Plans the next bot move, if a bot has something to do, a human is
+    /// connected to watch, and no move is already planned for this version
+    /// of the game.
+    fn schedule_bot(&mut self) {
+        let RoomPhase::InDeal(m) = &self.phase else {
+            self.bot_due = None;
+            return;
+        };
+        if self.connection_seat.is_empty() {
+            // Nobody is watching: wait, and spend no CPU.
+            self.bot_due = None;
+            return;
+        }
+        if self.bot_due.is_some_and(|due| due.version == self.version) {
+            return;
+        }
+        let seat = SeatId::ALL.into_iter().find(|&seat| {
+            self.seats[seat.index()].bot.is_some() && must_act(&bot_view_for(m, seat).phase, seat)
+        });
+        self.bot_due = seat.map(|seat| BotDue {
+            at: Instant::now() + Duration::from_millis(self.rng.random_range(BOT_PAUSE_MS)),
+            seat,
+            version: self.version,
+        });
+    }
+
+    /// The planned bot move, now that its pause is over.
+    fn bot_act(&mut self) {
+        let Some(due) = self.bot_due.take() else {
+            return;
+        };
+        let RoomPhase::InDeal(m) = &mut self.phase else {
+            return;
+        };
+        let Some(level) = self.seats[due.seat.index()].bot else {
+            return;
+        };
+        if due.version != self.version {
+            return; // stale: `schedule_bot` plans again
+        }
+        let view = bot_view_for(m, due.seat);
+        let Some(action) = bot::decide(level, &view) else {
+            return;
+        };
+        let outcome = match m.apply(due.seat, action.clone()) {
+            Ok(ActionOutcome::NeedsDeclaration { .. }) | Err(_) => {
+                // A bug in the bot; keep the game moving with the plainest
+                // legal move.
+                tracing::error!(?action, seat = ?due.seat, "a bot's move was refused");
+                let fallback = bot::fallback(&view);
+                match fallback.map(|action| m.apply(due.seat, action)) {
+                    Some(Ok(outcome)) => outcome,
+                    _ => {
+                        tracing::error!(seat = ?due.seat, "the bot's fallback move was refused");
+                        return;
+                    }
+                }
+            }
+            Ok(outcome) => outcome,
+        };
+        match outcome {
+            ActionOutcome::Applied => self.broadcast(),
+            ActionOutcome::DealOver(end) => self.end_deal(end),
+            ActionOutcome::NeedsDeclaration { .. } => {
+                tracing::error!(seat = ?due.seat, "the bot's fallback move was ambiguous");
+            }
         }
     }
 
@@ -536,6 +679,7 @@ impl Room {
             | ClientMessage::SetReady { .. }
             | ClientMessage::ChooseSeat { .. }
             | ClientMessage::UpdateSettings { .. }
+            | ClientMessage::SetBot { .. }
             | ClientMessage::NewMatch
             | ClientMessage::ResetDeal
             | ClientMessage::Classify { .. }
@@ -658,7 +802,8 @@ impl Room {
 
     /// Sends every joined connection its own full `State`. Connections that
     /// haven't joined receive nothing.
-    fn broadcast(&self) {
+    fn broadcast(&mut self) {
+        self.version += 1;
         for (&id, &seat) in &self.connection_seat {
             self.send(id, self.state_for(seat));
         }
@@ -667,11 +812,12 @@ impl Room {
     fn state_for(&self, your_seat: SeatId) -> ServerMessage {
         let seats = self.seats.clone().map(|slot| SeatInfo {
             display_name: slot.display_name,
-            connected: slot.connection.is_some(),
+            connected: slot.connection.is_some() || slot.bot.is_some(),
+            bot: slot.bot,
         });
         let room = match &self.phase {
             RoomPhase::Lobby(lobby) => RoomView::Lobby(LobbyView {
-                ready: lobby.ready,
+                ready: SeatId::ALL.map(|seat| self.is_ready(lobby, seat)),
                 progress: self.table.progress.clone(),
                 seats_locked: self.table.seats_locked(),
                 last_deal: self.table.last_deal.clone(),
@@ -684,6 +830,15 @@ impl Room {
             deal_mode: self.deal_mode,
             room,
         }))
+    }
+}
+
+/// Whether `seat` has something to do in this phase: its turn in play, or
+/// a tribute or return it owes.
+fn must_act(phase: &BotPhase, seat: SeatId) -> bool {
+    match phase {
+        BotPhase::Tribute { task } => task.is_some(),
+        BotPhase::Playing { turn, .. } => *turn == seat,
     }
 }
 
@@ -2558,6 +2713,238 @@ mod tests {
         }
         tokio::time::sleep(timings().idle_close_after + Duration::from_secs(1)).await;
         assert!(h.is_closed().await);
+        h.finish().await;
+    }
+
+    // ---- Bots (BOTS_SPEC.md §3, §4) ----
+
+    fn set_bot(index: u8, level: Option<BotLevel>) -> ClientMessage {
+        ClientMessage::SetBot {
+            seat: seat(index),
+            level,
+        }
+    }
+
+    fn easy_bot(index: u8) -> ClientMessage {
+        set_bot(index, Some(BotLevel::Easy))
+    }
+
+    /// A simple move for a human in these tests: pass when following, else
+    /// lead the first legal play.
+    fn simple_move(state: &RedactedState) -> ClientMessage {
+        let PhaseView::Playing {
+            your_hand,
+            level,
+            trick,
+            ..
+        } = &match_view(state).phase
+        else {
+            panic!("expected Playing");
+        };
+        let following = trick
+            .iter()
+            .any(|entry| matches!(entry, TrickEntry::Played { .. }));
+        if following {
+            return ClientMessage::Pass;
+        }
+        let play = crate::rules::legal_plays(your_hand, None, *level).remove(0);
+        ClientMessage::Play {
+            cards: play.cards,
+            declared: Some(play.combo),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn bots_take_empty_seats_and_are_always_ready() {
+        let mut h = Harness::start();
+        let (mut josey, _, _) = h.join("Josey").await;
+        for i in 1..=2 {
+            h.send(&josey, easy_bot(i));
+        }
+        settle().await;
+        let state = josey.last_state();
+        assert_eq!(state.seats[1].bot, Some(BotLevel::Easy));
+        assert_eq!(state.seats[1].display_name, None);
+        assert!(state.seats[1].connected, "a bot never shows as offline");
+        assert_eq!(state.seats[3].bot, None);
+        assert_eq!(lobby_ready(&state), [false, true, true, false]);
+
+        // Adding a bot un-readies nobody: Josey is ready, and the last bot
+        // starts the deal.
+        h.send(&josey, ready(true));
+        h.send(&josey, easy_bot(3));
+        settle().await;
+        assert!(matches!(josey.last_state().room, RoomView::InGame(_)));
+        h.finish().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn set_bot_refusals() {
+        let mut h = Harness::start();
+        let (mut josey, _, _) = h.join("Josey").await;
+        let (_alex, _, _) = h.join("Alex").await;
+        josey.drain();
+
+        // A human's seat, connected or not.
+        let replies = h.request(&mut josey, easy_bot(1)).await;
+        assert_eq!(replies, vec![rejected(SessionError::SeatTaken)]);
+        // A level that isn't built yet.
+        let replies = h
+            .request(&mut josey, set_bot(2, Some(BotLevel::Hard)))
+            .await;
+        assert_eq!(replies, vec![rejected(SessionError::BotUnavailable)]);
+        h.finish().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nobody_joins_or_moves_onto_a_bot_and_removing_one_frees_the_seat() {
+        let mut h = Harness::start();
+        let (mut josey, _, _) = h.join("Josey").await;
+        h.send(&josey, easy_bot(1));
+        settle().await;
+        let (_alex, alex_seat, _) = h.join("Alex").await;
+        assert_eq!(alex_seat, seat(2), "seat 1 has a bot");
+        josey.drain();
+        let replies = h
+            .request(&mut josey, ClientMessage::ChooseSeat { seat: seat(1) })
+            .await;
+        assert_eq!(replies, vec![rejected(SessionError::SeatTaken)]);
+
+        h.send(&josey, set_bot(1, None));
+        settle().await;
+        let state = josey.last_state();
+        assert_eq!(state.seats[1].bot, None);
+        assert!(!state.seats[1].connected);
+        assert!(!lobby_ready(&state)[1]);
+        h.finish().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn bots_stay_through_new_match_and_disconnects() {
+        let mut h = Harness::start();
+        let (mut josey, _, _) = h.join("Josey").await;
+        let (alex, _, _) = h.join("Alex").await;
+        h.send(&josey, easy_bot(2));
+        h.send(&josey, ClientMessage::NewMatch);
+        h.disconnect(&alex);
+        settle().await;
+        let state = josey.last_state();
+        assert_eq!(state.seats[2].bot, Some(BotLevel::Easy));
+        assert_eq!(state.seats[1].display_name, None, "Alex's seat was freed");
+        h.finish().await;
+    }
+
+    /// One human and three bots play a whole deal; each bot waits its pause
+    /// before moving.
+    #[tokio::test(start_paused = true)]
+    async fn one_human_and_three_bots_play_a_whole_deal() {
+        let mut h = Harness::start();
+        let (mut josey, _, _) = h.join("Josey").await;
+        for i in 1..=3 {
+            h.send(&josey, easy_bot(i));
+        }
+        h.send(&josey, ready(true));
+        settle().await;
+
+        let mut bot_moves = 0;
+        for _ in 0..1000 {
+            let state = josey.last_state();
+            if let RoomView::Lobby(lobby) = &state.room {
+                assert!(lobby.last_deal.is_some(), "the deal was played out");
+                assert!(bot_moves > 10);
+                h.finish().await;
+                return;
+            }
+            if turn(&state) == seat(0) {
+                h.send(&josey, simple_move(&state));
+                settle().await;
+                // The next bot's pause starts now: nothing within 0.7 s.
+                let after = josey.last_state();
+                if matches!(after.room, RoomView::InGame(_)) && turn(&after) != seat(0) {
+                    tokio::time::sleep(Duration::from_millis(650)).await;
+                    assert_eq!(turn(&josey.last_state()), turn(&after), "moved too soon");
+                }
+                continue;
+            }
+            // A bot's turn: it moves within 1.5 s.
+            let waiting = turn(&state);
+            tokio::time::sleep(Duration::from_millis(1550)).await;
+            let after = josey.last_state();
+            let moved = !matches!(after.room, RoomView::InGame(_)) || turn(&after) != waiting;
+            assert!(moved, "seat {waiting:?} never moved");
+            bot_moves += 1;
+        }
+        panic!("the deal never ended");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn bots_wait_while_no_human_is_connected() {
+        let mut h = Harness::start();
+        let (mut josey, _, token) = h.join("Josey").await;
+        for i in 1..=3 {
+            h.send(&josey, easy_bot(i));
+        }
+        h.send(&josey, ready(true));
+        settle().await;
+        // Get to a bot's turn.
+        let mut state = josey.last_state();
+        if turn(&state) == seat(0) {
+            h.send(&josey, simple_move(&state));
+            settle().await;
+            state = josey.last_state();
+        }
+        let waiting = turn(&state);
+        assert_ne!(waiting, seat(0));
+
+        h.disconnect(&josey);
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        let mut back = h.connect();
+        h.join_as(&mut back, "Josey", Some(&token)).await;
+        assert_eq!(
+            turn(&back.last_state()),
+            waiting,
+            "a bot moved with nobody watching"
+        );
+        // Once someone is back, the bots carry on.
+        tokio::time::sleep(Duration::from_millis(1600)).await;
+        let after = back.last_state();
+        assert!(!matches!(after.room, RoomView::InGame(_)) || turn(&after) != waiting);
+        h.finish().await;
+    }
+
+    /// A take back during a bot's pause: the bot's planned move is dropped,
+    /// and it's the human's turn again.
+    #[tokio::test(start_paused = true)]
+    async fn a_take_back_during_a_bots_pause_cancels_its_move() {
+        let mut h = Harness::start();
+        let (mut josey, _, _) = h.join("Josey").await;
+        for i in 1..=3 {
+            h.send(&josey, easy_bot(i));
+        }
+        h.send(&josey, ready(true));
+        settle().await;
+        // Let the bots play until it's Josey's turn.
+        for _ in 0..20 {
+            if turn(&josey.last_state()) == seat(0) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1600)).await;
+        }
+        let state = josey.last_state();
+        assert_eq!(turn(&state), seat(0));
+        h.send(&josey, simple_move(&state));
+        settle().await;
+        assert_eq!(turn(&josey.last_state()), seat(1));
+
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        h.send(&josey, ClientMessage::TakeBack);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let after = josey.last_state();
+        assert_eq!(
+            turn(&after),
+            seat(0),
+            "the bot waited for Josey, who took back"
+        );
         h.finish().await;
     }
 }

@@ -121,8 +121,6 @@ fn tribute_task(t: &TributePhase, viewer: SeatId) -> Option<TributeTask> {
 /// history and every seat's exact card count. Both are public: every play
 /// is made face up, every hand starts at 27, and the tribute moves are
 /// shown to all. Bots decide from this alone and never see the `Match`.
-// Unused outside tests until the bots arrive (BOTS_SPEC.md §8 step 3).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BotView {
     pub(crate) seat: SeatId,
@@ -132,8 +130,6 @@ pub struct BotView {
     pub(crate) phase: BotPhase,
 }
 
-// Unused outside tests until the bots arrive (BOTS_SPEC.md §8 step 3).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BotPhase {
     Tribute {
@@ -155,8 +151,6 @@ pub enum BotPhase {
     },
 }
 
-// Unused outside tests until the bots arrive (BOTS_SPEC.md §8 step 3).
-#[allow(dead_code)]
 pub fn bot_view_for(m: &Match, seat: SeatId) -> BotView {
     let (hands, level, phase) = match &m.state {
         GameState::Tribute(t) => (

@@ -221,10 +221,12 @@ export function comboLabel(play, level) {
 
 // seatName(names, seat) → display name for a seat.
 //   names — array indexed by SeatId whose entries are either strings or
-//           SeatInfo objects ({display_name, connected}), so `state.seats`
-//           can be passed directly. Missing / null names → "Seat N" (seat.fallback).
+//           SeatInfo objects ({display_name, connected, bot?}), so
+//           `state.seats` can be passed directly. A bot → "East Bot"
+//           (BOTS_SPEC.md §3.3). Missing / null names → "Seat N" (seat.fallback).
 export function seatName(names, seat) {
   const entry = names ? names[seat] : null;
+  if (entry && typeof entry === "object" && entry.bot) return t("bot.name", { dir: seatDirection(seat) });
   const name = entry && typeof entry === "object" ? entry.display_name : entry;
   return typeof name === "string" && name !== "" ? name : t("seat.fallback", { n: seat });
 }

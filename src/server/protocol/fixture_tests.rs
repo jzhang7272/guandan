@@ -25,6 +25,7 @@ use super::{
     ClientMessage, LobbyView, RedactedState, RejectCode, RoomView, SeatInfo, ServerMessage,
     SessionError,
 };
+use crate::bot::BotLevel;
 use crate::rules::test_util::{cards, hand};
 use crate::rules::{
     ActionError, Bomb, Card, CardCount, Combo, CompletedTrick, DealEnd, DealMode, DealResult,
@@ -87,6 +88,7 @@ fn seats(connected: [bool; 4]) -> [SeatInfo; 4] {
     std::array::from_fn(|i| SeatInfo {
         display_name: Some(NAMES[i].to_string()),
         connected: connected[i],
+        bot: None,
     })
 }
 
@@ -107,6 +109,25 @@ fn balanced(message: ServerMessage) -> ServerMessage {
         panic!("balanced() takes a State");
     };
     state.deal_mode = DealMode::Balanced;
+    ServerMessage::State(state)
+}
+
+/// The same `State` with Easy bots in `bot_seats` (BOTS_SPEC.md §3.1): no
+/// name, always connected, and always ready in the lobby.
+fn with_bots(message: ServerMessage, bot_seats: &[u8]) -> ServerMessage {
+    let ServerMessage::State(mut state) = message else {
+        panic!("with_bots() takes a State");
+    };
+    for &i in bot_seats {
+        state.seats[usize::from(i)] = SeatInfo {
+            display_name: None,
+            connected: true,
+            bot: Some(BotLevel::Easy),
+        };
+        if let RoomView::Lobby(lobby) = &mut state.room {
+            lobby.ready[usize::from(i)] = true;
+        }
+    }
     ServerMessage::State(state)
 }
 
@@ -1005,6 +1026,20 @@ fn fixtures() -> Vec<(&'static str, Message)> {
                 deal_mode: Some(DealMode::Balanced),
             }),
         ),
+        (
+            "client_set_bot",
+            Client(ClientMessage::SetBot {
+                seat: seat(3),
+                level: Some(BotLevel::Easy),
+            }),
+        ),
+        (
+            "client_remove_bot",
+            Client(ClientMessage::SetBot {
+                seat: seat(3),
+                level: None,
+            }),
+        ),
         ("client_new_match", Client(ClientMessage::NewMatch)),
         ("client_reset_deal", Client(ClientMessage::ResetDeal)),
         (
@@ -1033,6 +1068,10 @@ fn fixtures() -> Vec<(&'static str, Message)> {
             Server(state_lobby_dropped_to_two()),
         ),
         ("state_lobby_match_won", Server(state_lobby_match_won())),
+        (
+            "state_lobby_with_bots",
+            Server(with_bots(lobby(0), &[1, 3])),
+        ),
         ("state_tribute", Server(state_tribute())),
         ("state_tribute_pay", Server(state_tribute_pay())),
         ("state_tribute_waiting", Server(state_tribute_waiting())),
@@ -1059,6 +1098,10 @@ fn fixtures() -> Vec<(&'static str, Message)> {
             Server(state_playing_can_take_back()),
         ),
         ("state_playing_took_back", Server(state_playing_took_back())),
+        (
+            "state_playing_with_bots",
+            Server(with_bots(state_playing(), &[1, 3])),
+        ),
         (
             "choose_reading",
             Server(ServerMessage::ChooseReading {
@@ -1212,6 +1255,7 @@ fn fixtures_cover_every_variant_the_client_sees() {
         "SetReady",
         "ChooseSeat",
         "UpdateSettings",
+        "SetBot",
         "NewMatch",
         "ResetDeal",
         "Classify",

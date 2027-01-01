@@ -40,7 +40,7 @@ pub use match_::{Action, ActionOutcome, DealEnd, Match};
 pub use moves::legal_plays;
 pub use ranking::{Level, face_value, is_wildcard, natural_value};
 pub use readings::readings;
-pub use view::{BotPhase, BotView, MatchView, TributeTask, view_for};
+pub use view::{BotPhase, BotView, MatchView, TributeTask, bot_view_for, view_for};
 
 // Test-only: the wire-format fixture tests (`server/protocol/fixture_tests.rs`,
 // Task 0b) build every message with struct literals and need these types. If
@@ -63,4 +63,4 @@ pub use ranking::is_level_card;
 #[cfg(test)]
 pub use trick::{CompletedTrick, TrickEntry};
 #[cfg(test)]
-pub use view::{CardCount, DutyView, PhaseView, bot_view_for};
+pub use view::{CardCount, DutyView, PhaseView};

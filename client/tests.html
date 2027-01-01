@@ -67,7 +67,9 @@ const FIXTURES = [
   "client_play_declared",
   "client_new_match",
   "client_reset_deal",
+  "client_remove_bot",
   "client_return_tribute",
+  "client_set_bot",
   "client_set_ready",
   "client_take_back",
   "client_update_settings",
@@ -82,6 +84,7 @@ const FIXTURES = [
   "state_lobby_dropped_to_two",
   "state_lobby_match_won",
   "state_lobby_not_ready",
+  "state_lobby_with_bots",
   "state_playing",
   "state_playing_all_bombs",
   "state_playing_anti_tribute",
@@ -89,6 +92,7 @@ const FIXTURES = [
   "state_playing_first_deal",
   "state_playing_lead_jiefeng",
   "state_playing_took_back",
+  "state_playing_with_bots",
   "state_playing_your_turn",
   "state_tribute",
   "state_tribute_pay",
@@ -834,6 +838,7 @@ const STRING_SAMPLES = {
   "net.tookBack": { name: "Josey" },
   "team.named": { team: T },
   "seat.fallback": { n: 3 },
+  "bot.name": { dir: "East" },
   "combo.plural": { rank: "9" },
   "combo.pair": { face: "9s" },
   "combo.triple": { rank: "9s" },
@@ -1198,6 +1203,60 @@ async function checkDealMode() {
   }
 }
 
+// Bot seats (BOTS_SPEC.md §3.3): lobby controls, names, and no "offline".
+async function checkBots() {
+  const load = async (name) =>
+    (await fetch(new URL(`../fixtures/${name}.json`, document.baseURI), { cache: "no-store" })).json();
+  const saved = store.state;
+  try {
+    setLang("en", { save: false });
+    store.state = await load("state_lobby_with_bots");
+    const lobby = renderLobby();
+    const spots = [...lobby.querySelectorAll(".lobby-spot")];
+    const bots = spots.filter((s) => s.classList.contains("is-bot"));
+    eq(bots.length, 2, "lobby: two bot spots");
+    eq(bots[0]?.querySelector(".spot-name-text")?.textContent, "Bot", "lobby: a bot's name");
+    eq(bots[0]?.querySelector(".spot-bot-level")?.textContent, "Easy", "lobby: a bot's level");
+    ok(bots.every((b) => b.querySelector(".spot-tick")), "lobby: bots show as ready");
+    eq(lobby.querySelectorAll(".spot-add-bot").length, 0, "lobby: no empty seat, no Add bot");
+    ok(!(lobby.querySelector(".lobby-waiting")?.textContent ?? "").includes("Bot"),
+      "lobby: nobody waits for a bot");
+
+    // Removing a bot sends SetBot with level null.
+    let before = store.log.length;
+    bots[0].querySelector(".spot-remove").click();
+    let out = store.log.slice(before).map((l) => l.msg).filter((m) => m?.type === "SetBot");
+    eq(out, [{ type: "SetBot", seat: 1, level: null }], "lobby: × removes the bot");
+
+    // An empty seat offers Add bot (Easy only for now).
+    store.state = await load("state_lobby");
+    const add = renderLobby().querySelector(".spot-add-bot");
+    eq(add?.textContent, "Add bot", "lobby: an empty seat offers Add bot");
+    before = store.log.length;
+    add?.click();
+    out = store.log.slice(before).map((l) => l.msg).filter((m) => m?.type === "SetBot");
+    eq(out, [{ type: "SetBot", seat: 3, level: "Easy" }], "lobby: Add bot sends an Easy bot");
+
+    // In the game: named by direction, never offline.
+    store.state = await load("state_playing_with_bots");
+    const game = renderGame();
+    const text = game.textContent;
+    ok(text.includes("East Bot") && text.includes("West Bot"), "game: bots are named East Bot / West Bot");
+    eq(game.querySelectorAll(".badge-off").length, 0, "game: no bot shows as offline");
+
+    setLang("zh", { save: false });
+    store.state = await load("state_lobby_with_bots");
+    const zh = renderLobby();
+    eq(zh.querySelector(".is-bot .spot-name-text")?.textContent, "机器人", "zh lobby: a bot's name");
+    eq(zh.querySelector(".spot-bot-level")?.textContent, "简单", "zh lobby: a bot's level");
+    store.state = await load("state_playing_with_bots");
+    ok(renderGame().textContent.includes("东家机器人"), "zh game: 东家机器人");
+  } finally {
+    setLang("en", { save: false });
+    store.state = saved;
+  }
+}
+
 // ---------- report ----------
 function report() {
   const summary = document.getElementById("summary");
@@ -1218,7 +1277,7 @@ function report() {
 }
 
 gallery();
-checkFixtures().then(checkFixturesZh).then(checkClassifiedFixture).then(checkLastDealFixtures).then(checkDealMode).catch((e) => failures.push(`fixture scan crashed: ${e.stack || e}`)).finally(report);
+checkFixtures().then(checkFixturesZh).then(checkClassifiedFixture).then(checkLastDealFixtures).then(checkDealMode).then(checkBots).catch((e) => failures.push(`fixture scan crashed: ${e.stack || e}`)).finally(report);
 </script>
 </body>
 </html>

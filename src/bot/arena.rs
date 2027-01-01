@@ -95,12 +95,6 @@ pub struct Tally {
     pub a_points: i64,
 }
 
-impl Tally {
-    pub fn a_win_rate(&self) -> f64 {
-        self.a_won as f64 / self.deals as f64
-    }
-}
-
 /// Plays `deals` deals with `policies[seat]` in each seat. Panics if a bot
 /// makes an illegal move or has nothing to do when it must act.
 pub fn play(policies: [Policy; 4], deals: usize, seed: u64) -> Tally {

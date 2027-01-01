@@ -70,6 +70,14 @@ export const EN = {
   "lobby.ready": "Ready", // ✓ title / aria
   "lobby.sitHere": "Sit here",
   "lobby.empty": "Empty",
+  "lobby.addBot": "Add bot",
+  "lobby.addBotTitle": "Fill this seat with an Easy computer player",
+  "lobby.removeBot": "Remove bot",
+  "bot.short": "Bot", // a bot's name in its lobby spot (the direction is shown above it)
+  "bot.name": ({ dir }) => `${dir} Bot`, // a bot's name everywhere else, e.g. "East Bot"
+  "bot.level.Easy": "Easy",
+  "bot.level.Medium": "Medium",
+  "bot.level.Hard": "Hard",
   "lobby.imReady": "I'm ready",
   "lobby.readyOn": "Ready ✓",
   "lobby.readyTitle": "Click when you're ready to start",

@@ -564,6 +564,30 @@ body.debug-open .lobby-head { padding-left: calc(var(--lang-inset) - 12px); }
 .spot-conn.is-on .spot-dot { background: var(--ok); }
 .spot-tick { color: var(--ok); font-size: 18px; font-weight: 700; }
 
+/* Bots (BOTS_SPEC.md §3.3): "Add bot" beside "Sit here" in an empty spot;
+   a bot's spot shows its level and a remove button. */
+.spot-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+.lobby-spot.is-empty .spot-add-bot { color: var(--muted); }
+.spot-bot-level {
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+.spot-end { display: flex; align-items: center; gap: 10px; }
+.spot-remove {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: 17px;
+  line-height: 1;
+}
+.spot-remove:hover { color: var(--danger); }
+
 /* Ready card: the big toggle, who we're waiting for, the locked note. */
 .lobby-ready {
   display: flex;

@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::bot::BotLevel;
 use crate::rules::{
     ActionError, Card, Combo, DealEnd, DealMode, Level, MatchView, Play, Progress, SeatId, Team,
 };
@@ -49,6 +50,13 @@ pub enum ClientMessage {
         /// before this field existed can't reset it (BALANCED_DEAL_SPEC.md §4).
         #[serde(default)]
         deal_mode: Option<DealMode>,
+    },
+    /// Put a bot in an empty seat, change a bot's level, or (`None`) remove
+    /// it. Anyone seated may, in the lobby, even between the deals of a
+    /// match. Un-readies nobody (BOTS_SPEC.md §3.2).
+    SetBot {
+        seat: SeatId,
+        level: Option<BotLevel>,
     },
     /// Throw the match away: levels back to 2, seats unlocked.
     NewMatch,
@@ -139,6 +147,9 @@ pub enum SessionError {
     /// finished where, so seats can't change).
     #[error("Seats are locked during a match; start a new match to change seats")]
     SeatsLocked,
+    /// SetBot with a level that isn't built yet (BOTS_SPEC.md §8).
+    #[error("That bot isn't available yet")]
+    BotUnavailable,
     /// UpdateSettings with no declaring team once a deal has been played.
     #[error("Once a deal has been played, a team must be declaring")]
     InvalidSettings,
@@ -156,8 +167,14 @@ pub struct RedactedState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeatInfo {
+    /// `None` for an empty seat and for a bot.
     pub display_name: Option<String>,
+    /// Always true for a bot, which never goes offline.
     pub connected: bool,
+    /// `Some` = a bot sits here (BOTS_SPEC.md §3.1). Left out of the JSON
+    /// when not a bot, so a human seat looks as it always has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<BotLevel>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,6 +255,7 @@ mod tests {
         let empty_seat = SeatInfo {
             display_name: None,
             connected: false,
+            bot: None,
         };
         let message = ServerMessage::State(Box::new(RedactedState {
             your_seat: seat(0),
@@ -246,6 +264,7 @@ mod tests {
                 SeatInfo {
                     display_name: Some("Josey".to_string()),
                     connected: true,
+                    bot: None,
                 },
                 empty_seat.clone(),
                 empty_seat.clone(),

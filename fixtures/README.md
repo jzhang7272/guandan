@@ -28,6 +28,8 @@ Joker, so team B wins 1-2 again (Five → Eight).
 - `client_set_ready.json` — SetReady `true`.
 - `client_choose_seat.json` — ChooseSeat 3 (refused with `SeatsLocked` between deals).
 - `client_update_settings.json` — UpdateSettings: team A at Ace, team B at Eight, team B declaring, Balanced deals (lobby only; `declaring: null` is allowed only while seats are unlocked; `deal_mode` missing or null keeps the room's mode, BALANCED_DEAL_SPEC.md §4).
+- `client_set_bot.json` — SetBot: an Easy bot in seat 3 (lobby only, even between deals; refused on a human's seat; only `"Easy"` is available so far, BOTS_SPEC.md §3.2).
+- `client_remove_bot.json` — SetBot with `level: null`: remove the bot from seat 3.
 - `client_new_match.json` — NewMatch: throw the match away (lobby only).
 - `client_reset_deal.json` — ResetDeal: abandon this deal, back to the lobby as it was before it (in a deal only).
 - `client_classify.json` — Classify (request 7) seat 3's 9-9-9 + 5♥-5♥: "what could these cards be played as?" (HAND_LAYOUT_SPEC.md §3.5).
@@ -55,6 +57,7 @@ the most recent deal, or null).
 - `state_lobby_between_deals.json` — LOBBY_FLOW_SPEC.md §7: team A declared at Ace and lost; team B won 1-3 (`order: [1, 2, 3, 0]`, Six → Eight) and declares; team A stays at Ace with `a_attempts: [1, 0]`. Seats locked; seats 0 and 3 ready; final trick = Josey's pair of 7s, Robin's pair of Ks. The room deals Balanced (`deal_mode: "Balanced"`). Seen by seat 0.
 - `state_lobby_dropped_to_two.json` — Team A (declaring at Ace, 2 failed attempts) loses 1-4: third failure, `dropped_to_two: "A"`, team B Nine → Ten and declares. Seats locked; Robin is offline but keeps the seat. Seen by seat 0.
 - `state_lobby_match_won.json` — Team A won the match at level A with a 1-3 (`last_deal.summary.match_winner: "A"`); the table is fresh again (`progress` 2/2, nobody declaring, `seats_locked: false`). Final trick ends with Sam's Big Joker. Seen by seat 3.
+- `state_lobby_with_bots.json` — `state_lobby` with Easy bots in seats 1 and 3: a bot seat has `display_name: null`, `connected: true`, `bot: "Easy"`, and is always ready. Human seats have no `bot` field.
 
 ## Server → client: tribute (deal 2, level Five)
 
@@ -72,5 +75,6 @@ the most recent deal, or null).
 - `state_playing_all_bombs.json` — A first-deal trick escalating through every bomb: 4-, 5-of-a-kind, straight flush, 6, 7, 8, 10-of-a-kind (8 Kings + both 2♥ wildcards, `wildcard_as: ["King","King"]`), joker bomb; `last_trick` is plate over plate; seen by seat 2, whose turn it is. Together with the fixtures above, every Combo and Bomb variant appears in some Play.
 - `state_playing_can_take_back.json` — The `state_playing_first_deal` moment seen by seat 3, which just played the pair of Jacks and nobody has acted since: `can_take_back: true` (only ever true for that player).
 - `state_playing_took_back.json` — Seat 3 then took the Jacks back: the trick is just seat 2's pair of 6s, it's seat 3's turn again with 27 cards, and `took_back: 3` tells everyone (cleared by the next play or pass); seen by seat 0.
+- `state_playing_with_bots.json` — `state_playing` (seen by seat 2) with Easy bots in seats 1 and 3.
 
 Every Playing view carries `can_take_back` (true only for the viewer who may take back their play right now) and `took_back` (the seat whose play was just taken back, or null; the same for everyone).
