@@ -200,6 +200,55 @@ mod tests {
         rate
     }
 
+    /// How much CPU Easy's decisions take (BOTS_SPEC.md §6, §8 step 5):
+    /// times every decision over many deals. Run with `cargo test --release
+    /// easy_cpu -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn easy_cpu() {
+        use std::time::{Duration, Instant};
+        let mut rng = StdRng::seed_from_u64(9);
+        let mut times: Vec<Duration> = Vec::new();
+        let mut progress = Progress::default();
+        let mut last: Option<DealResult> = None;
+        let deals = 300;
+        for _ in 0..deals {
+            let hands = deal_for(DealMode::Random, progress.deal_level(), &mut rng);
+            let mut m = Match::from_deal(progress.clone(), last.clone(), hands, &mut rng);
+            let end = loop {
+                let (seat, view) = next_to_act(&m);
+                let start = Instant::now();
+                let action = easy_policy(&view, &mut rng).unwrap();
+                times.push(start.elapsed());
+                if let ActionOutcome::DealOver(end) = m.apply(seat, action).unwrap() {
+                    break end;
+                }
+            };
+            progress = end.summary.after.clone();
+            last = Some(end.summary.result.clone());
+            if end.summary.match_winner.is_some() {
+                progress = Progress::default();
+                last = None;
+            }
+        }
+        let total: Duration = times.iter().sum();
+        times.sort();
+        let pct = |p: f64| times[((times.len() - 1) as f64 * p) as usize];
+        println!(
+            "{} decisions over {deals} deals ({:.0} per deal)",
+            times.len(),
+            times.len() as f64 / deals as f64
+        );
+        println!(
+            "per decision: mean {:?}, median {:?}, 99th pct {:?}, max {:?}",
+            total / times.len() as u32,
+            pct(0.5),
+            pct(0.99),
+            times[times.len() - 1]
+        );
+        println!("bot CPU per deal (all 4 seats): {:?}", total / deals);
+    }
+
     /// Easy must clearly beat a planless greedy bot. Slow in a debug build:
     /// `cargo test --release easy_beats_greedy -- --ignored --nocapture`.
     #[test]
