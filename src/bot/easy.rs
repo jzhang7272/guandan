@@ -14,6 +14,7 @@ use crate::rules::{
 };
 
 use super::Style;
+use super::memory::Memory;
 use super::plan::{Plan, Planned, plan_hand};
 
 /// What the bot does now, or `None` if it has nothing to do (not its turn,
@@ -44,6 +45,7 @@ pub fn decide(view: &BotView, style: &Style) -> Option<Action> {
                 view.level,
                 *card_counts,
                 style,
+                None,
                 &view.hand,
                 &plan,
                 to_beat,
@@ -54,12 +56,15 @@ pub fn decide(view: &BotView, style: &Style) -> Option<Action> {
 
 /// The rules bot's play for `seat` holding `hand` (planned as `plan`):
 /// `to_beat` is the trick's play to beat and who made it. The core of
-/// `decide`, also used by the simulations, which keep plans between turns.
+/// `decide`, also used by Medium (with its `memory`) and the simulations,
+/// which keep plans between turns.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn choose_play(
     seat: SeatId,
     level: Level,
     counts: [u8; 4],
     style: &Style,
+    memory: Option<&Memory>,
     hand: &[Card],
     plan: &Plan,
     to_beat: Option<(SeatId, &Combo)>,
@@ -69,6 +74,7 @@ pub(super) fn choose_play(
         level,
         counts,
         style,
+        memory,
     };
     match to_beat {
         None => table.lead(plan),
@@ -146,9 +152,17 @@ struct Table<'a> {
     level: Level,
     counts: [u8; 4],
     style: &'a Style,
+    /// Medium's memory of the deal; Easy has none.
+    memory: Option<&'a Memory>,
 }
 
 impl Table<'_> {
+    /// Control for this bot: `is_control`, or, with a memory, a single or
+    /// pair that nothing left can beat without a bomb.
+    fn is_control(&self, combo: &Combo) -> bool {
+        is_control(combo, self.level) || self.memory.is_some_and(|m| m.is_boss(combo))
+    }
+
     fn count(&self, seat: SeatId) -> u8 {
         self.counts[seat.index()]
     }
@@ -229,7 +243,7 @@ impl Table<'_> {
         let long_first = self.style.combo_preference >= 0.5;
         let weak: Vec<&&Planned> = non_bombs
             .iter()
-            .filter(|p| !is_control(&p.combo, self.level))
+            .filter(|p| !self.is_control(&p.combo))
             .collect();
         let pool: Vec<&&Planned> = if weak.is_empty() {
             non_bombs.iter().collect()
@@ -269,7 +283,7 @@ impl Table<'_> {
             .filter(|p| !p.is_bomb() && beats(&p.combo, current, self.level))
             .min_by_key(|p| strength(&p.combo, self.level));
         if let Some(piece) = planned
-            && !(save_control && is_control(&piece.combo, self.level))
+            && !(save_control && self.is_control(&piece.combo))
         {
             return play_planned(piece);
         }
@@ -279,7 +293,7 @@ impl Table<'_> {
         let mut best_break: Option<(i32, u8, &Play)> = None;
         let ordinary = |p: &&Play| {
             let bomb = matches!(p.combo, Combo::Bomb(_));
-            let saved = save_control && is_control(&p.combo, self.level);
+            let saved = save_control && self.is_control(&p.combo);
             !bomb && !saved
         };
         for play in options.iter().filter(ordinary) {
@@ -309,7 +323,7 @@ impl Table<'_> {
             // plays it might lose against those it expects to win.
             let rest = plan.pieces.iter().filter(|p| *p != bomb);
             let (strong, weak): (Vec<&Planned>, Vec<&Planned>) =
-                rest.partition(|p| is_control(&p.combo, self.level));
+                rest.partition(|p| self.is_control(&p.combo));
             let slack = (self.style.bomb_eagerness * 2.0).round() as usize;
             let can_finish = weak.len() <= strong.len() + slack;
             if threat || can_finish {

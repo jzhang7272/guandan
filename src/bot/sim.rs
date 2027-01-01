@@ -93,6 +93,7 @@ impl Sim {
             self.level,
             self.counts(),
             style,
+            None,
             &self.hands[i],
             plan,
             to_beat,

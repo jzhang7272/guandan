@@ -12,7 +12,6 @@
 use std::time::Instant;
 
 use rand::Rng;
-use rand::seq::SliceRandom;
 
 use crate::rules::{
     Action, BotPhase, BotView, Card, Combo, SeatId, TrickEntry, beats, full_deck, legal_plays,
@@ -20,6 +19,7 @@ use crate::rules::{
 
 use super::Style;
 use super::easy::{self, choose_play, is_control, strength, without};
+use super::memory::{Memory, deal_rest};
 use super::plan::{Plan, Planned, plan_hand};
 use super::sim::{Sim, score};
 
@@ -84,12 +84,14 @@ pub fn decide_searched(
     }
     let seat = view.seat;
     let plan = plan_hand(&view.hand, view.level);
+    let memory = Memory::from_view(view).expect("in the play phase");
     let current = to_beat.as_ref().map(|(who, combo)| (*who, combo));
     let rules = choose_play(
         seat,
         view.level,
         *card_counts,
         style,
+        Some(&memory),
         &view.hand,
         &plan,
         current,
@@ -134,7 +136,7 @@ pub fn decide_searched(
     while playouts + candidates.len() <= budget.playouts
         && budget.deadline.is_none_or(|d| Instant::now() < d)
     {
-        guess_hands(view, &unseen, card_counts, rng, &mut world);
+        memory.guess(seat, &view.hand, &unseen, card_counts, rng, &mut world);
         for (candidate, result) in candidates.iter().zip(&mut scores) {
             let mut sim = Sim::new(
                 view.level,
@@ -285,31 +287,6 @@ fn unseen_cards(view: &BotView, history: &[TrickEntry], counts: &[u8; 4]) -> Opt
     (unseen.len() == others).then_some(unseen)
 }
 
-/// One guess at every hand: this seat's own, and the unseen cards dealt at
-/// random to the others by their counts.
-fn guess_hands(
-    view: &BotView,
-    unseen: &[Card],
-    counts: &[u8; 4],
-    rng: &mut impl Rng,
-    world: &mut [Vec<Card>; 4],
-) {
-    let mut pool = unseen.to_vec();
-    pool.shuffle(rng);
-    let mut rest = &pool[..];
-    for seat in SeatId::ALL {
-        let hand = &mut world[seat.index()];
-        hand.clear();
-        if seat == view.seat {
-            hand.extend_from_slice(&view.hand);
-        } else {
-            let (mine, others) = rest.split_at(usize::from(counts[seat.index()]));
-            hand.extend_from_slice(mine);
-            rest = others;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,8 +368,9 @@ mod tests {
         };
         let unseen = unseen_cards(&v, history, card_counts).unwrap();
         let mut world = [const { Vec::new() }; 4];
-        guess_hands(
-            &v,
+        deal_rest(
+            v.seat,
+            &v.hand,
             &unseen,
             card_counts,
             &mut StdRng::seed_from_u64(1),

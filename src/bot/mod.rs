@@ -12,6 +12,8 @@ pub mod easy;
 // (BOTS_SPEC.md §8 step 6).
 #[allow(dead_code)]
 pub mod medium;
+#[allow(dead_code)]
+pub mod memory;
 pub mod plan;
 #[allow(dead_code)]
 pub mod sim;
