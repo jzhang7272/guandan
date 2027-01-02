@@ -33,10 +33,10 @@ pub(crate) mod test_util;
 // add it here rather than reaching into the submodule path.
 pub use card::{Card, Face, JokerColor, Rank, SeatId, Suit, Team, full_deck};
 pub use combo::{Bomb, Combo, Play, beats, bomb_tier};
-pub use deal::{DealMode, DealResult, DealStart, deal_for};
+pub use deal::{DealMode, DealResult, DealStart, Exchange, deal_for};
 pub use error::ActionError;
 pub use level::Progress;
-pub use match_::{Action, ActionOutcome, DealEnd, Match};
+pub use match_::{Action, ActionOutcome, DealEnd, DealLog, Match};
 pub use moves::legal_plays;
 pub use ranking::{Level, face_value, is_wildcard, natural_value};
 pub use readings::readings;
@@ -46,8 +46,6 @@ pub use view::{BotPhase, BotView, MatchView, TributeTask, bot_view_for, view_for
 // Task 0b) build every message with struct literals and need these types. If
 // non-test code starts using one of them, move it into the list above and
 // delete it here (a duplicate re-export is a compile error).
-#[cfg(test)]
-pub use deal::Exchange;
 #[cfg(test)]
 pub(crate) use deal::is_balanced;
 #[cfg(test)]

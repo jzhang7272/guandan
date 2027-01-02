@@ -53,6 +53,15 @@ pub struct DealEnd {
     pub(crate) final_trick: Vec<TrickEntry>,
 }
 
+/// Everything that happened in a finished deal, for the recordings. Kept out
+/// of `DealEnd`, which is sent to the clients.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DealLog {
+    pub(crate) start: DealStart,
+    /// Every play and pass that stood, in order.
+    pub(crate) history: Vec<TrickEntry>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
     Play {
@@ -79,9 +88,9 @@ pub enum ActionOutcome {
     /// Nothing changed; the Room asks only this player.
     NeedsDeclaration { options: Vec<Play> },
     /// The play ended the deal. The `Match` is hollow from here on (its
-    /// finish order and trick were moved out): the Room must drop it and use
-    /// only the `DealEnd`.
-    DealOver(DealEnd),
+    /// finish order, trick and history were moved out): the Room must drop it
+    /// and use only what's given here.
+    DealOver(DealEnd, DealLog),
 }
 
 impl Match {
@@ -221,12 +230,49 @@ impl Match {
 
     /// Scores the deal. `self.progress` is left as the deal started: the
     /// next progress is in `summary.after`, for the Room to keep.
-    fn finish_deal(&self, result: DealResult, final_trick: Vec<TrickEntry>) -> ActionOutcome {
+    fn finish_deal(&mut self, result: DealResult, final_trick: Vec<TrickEntry>) -> ActionOutcome {
+        let GameState::Playing(phase) = &mut self.state else {
+            unreachable!("only a play ends a deal");
+        };
+        let log = DealLog {
+            start: phase.deal_start.clone(),
+            history: std::mem::take(&mut phase.history),
+        };
         let summary = resolve_deal(&self.progress, result);
-        ActionOutcome::DealOver(DealEnd {
+        let end = DealEnd {
             summary,
             final_trick,
-        })
+        };
+        ActionOutcome::DealOver(end, log)
+    }
+
+    /// Test-only: a deal at the start of play, from the hands as dealt and
+    /// how it started, to replay a recording.
+    #[cfg(test)]
+    pub fn after_tribute_for_replay(
+        progress: Progress,
+        mut hands: [PlayerHand; 4],
+        start: DealStart,
+    ) -> Self {
+        let leader = match &start {
+            DealStart::FirstDeal { leader, .. }
+            | DealStart::AntiTribute { leader }
+            | DealStart::Tribute { leader, .. } => *leader,
+        };
+        if let DealStart::Tribute { exchanges, .. } = &start {
+            for e in exchanges {
+                for (from, to, card) in [
+                    (e.payer, e.receiver, e.tribute),
+                    (e.receiver, e.payer, e.returned),
+                ] {
+                    hands[from.index()].remove_all(&[card]).unwrap();
+                    hands[to.index()].add(card);
+                }
+            }
+        }
+        let level = progress.deal_level();
+        let state = GameState::Playing(PlayPhase::new(hands, level, leader, start));
+        Match { progress, state }
     }
 }
 
@@ -291,7 +337,7 @@ mod tests {
     /// The `DealEnd` a deal-ending action returned.
     fn deal_over(outcome: Result<ActionOutcome, ActionError>) -> DealEnd {
         match outcome {
-            Ok(ActionOutcome::DealOver(end)) => end,
+            Ok(ActionOutcome::DealOver(end, _)) => end,
             other => panic!("expected DealOver, got {other:?}"),
         }
     }

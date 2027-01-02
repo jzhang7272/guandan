@@ -8,8 +8,8 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
 use crate::rules::{
-    Action, ActionOutcome, BotPhase, BotView, DealMode, DealResult, Match, Progress, SeatId,
-    TributeTask, bot_view_for, deal_for, legal_plays,
+    Action, ActionOutcome, BotPhase, BotView, Card, DealEnd, DealLog, DealMode, DealResult, Match,
+    Progress, SeatId, TributeTask, bot_view_for, deal_for, legal_plays,
 };
 
 use super::Style;
@@ -115,6 +115,17 @@ pub struct Tally {
 /// Plays `deals` deals with `policies[seat]` in each seat. Panics if a bot
 /// makes an illegal move or has nothing to do when it must act.
 pub fn play(policies: [Policy; 4], deals: usize, seed: u64) -> Tally {
+    play_with(policies, deals, seed, |_, _, _| {})
+}
+
+/// `play`, giving `on_deal` each finished deal: the hands as dealt, how it
+/// ended, and what happened.
+pub fn play_with(
+    policies: [Policy; 4],
+    deals: usize,
+    seed: u64,
+    mut on_deal: impl FnMut([Vec<Card>; 4], &DealEnd, DealLog),
+) -> Tally {
     let mut rng = StdRng::seed_from_u64(seed);
     let mut tally = Tally::default();
     let mut progress = Progress::default();
@@ -122,9 +133,10 @@ pub fn play(policies: [Policy; 4], deals: usize, seed: u64) -> Tally {
 
     for _ in 0..deals {
         let hands = deal_for(DealMode::Random, progress.deal_level(), &mut rng);
+        let dealt = hands.each_ref().map(|hand| hand.cards().to_vec());
         let mut m = Match::from_deal(progress.clone(), last.clone(), hands, &mut rng);
         let mut steps = 0;
-        let end = loop {
+        let (end, log) = loop {
             steps += 1;
             assert!(steps < 5000, "a deal that never ends");
             let (seat, view) = next_to_act(&m);
@@ -132,13 +144,15 @@ pub fn play(policies: [Policy; 4], deals: usize, seed: u64) -> Tally {
                 .unwrap_or_else(|| panic!("seat {seat:?} must act but didn't: {view:?}"));
             match m.apply(seat, action.clone()) {
                 Ok(ActionOutcome::Applied) => {}
-                Ok(ActionOutcome::DealOver(end)) => break end,
+                Ok(ActionOutcome::DealOver(end, log)) => break (end, log),
                 Ok(ActionOutcome::NeedsDeclaration { .. }) => {
                     panic!("{action:?} by {seat:?} didn't declare a reading")
                 }
                 Err(error) => panic!("illegal {action:?} by {seat:?} ({error}): {view:?}"),
             }
         };
+
+        on_deal(dealt, &end, log);
 
         let order = &end.summary.result.order;
         let winner = order[0];
@@ -266,7 +280,7 @@ mod tests {
                 let start = Instant::now();
                 let action = easy_policy(&view, &mut rng).unwrap();
                 times.push(start.elapsed());
-                if let ActionOutcome::DealOver(end) = m.apply(seat, action).unwrap() {
+                if let ActionOutcome::DealOver(end, _) = m.apply(seat, action).unwrap() {
                     break end;
                 }
             };
@@ -442,7 +456,7 @@ mod tests {
                     }
                     found.action
                 };
-                if let ActionOutcome::DealOver(end) = m.apply(seat, action).unwrap() {
+                if let ActionOutcome::DealOver(end, _) = m.apply(seat, action).unwrap() {
                     break end;
                 }
             };

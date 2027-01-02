@@ -24,7 +24,9 @@ no separate frontend build, no external services.
   (Before the first deal, leaving the lobby frees your seat.)
 - Computer players can fill empty seats: Beginner, Intermediate or
   Expert (the code calls them Easy, Medium and Hard).
-- State is in memory only. Restarting the server ends any game in progress.
+- Games in progress are in memory only, so restarting the server ends them.
+- Finished deals can be saved, without names, to help improve the bots (off
+  unless you set `RECORD_DEALS_DIR`, below).
 
 ## Requirements
 
@@ -57,6 +59,9 @@ server keeps at most 100 games open at once.
 |---|---|---|
 | `PORT` | `8080` | Port to listen on (all interfaces, `0.0.0.0`). |
 | `ABANDON_AFTER_MINS` | `360` | If every player disconnects mid-match (during a deal or between deals), the game is kept this many minutes so the table can come back and carry on. After that the game closes. A game with nobody in it and no match in progress (including a newly created one nobody joined) closes after 10 minutes. |
+| `RECORD_DEALS_DIR` | not set | Save every finished deal to this folder, one file per month, one line of JSON per deal: the hands, every move and the result, but no names. Not set = nothing is saved. |
+| `RECORD_MAX_MB` | `512` | Stop saving at this much recorded data. |
+| `RECORD_MIN_FREE_MB` | `1536` | Stop saving when the disk has less free space than this. |
 
 An invalid value for any of these stops the server at startup with an error.
 

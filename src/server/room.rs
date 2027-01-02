@@ -18,10 +18,12 @@ use super::protocol::{
     ClientMessage, LobbyView, RedactedState, RejectCode, RoomView, SeatInfo, ServerMessage,
     SessionError,
 };
+use super::record::{DealRecord, DealRecording};
+use super::recorder::Recorder;
 use crate::bot::{self, BotLevel};
 use crate::rules::{
-    Action, ActionError, ActionOutcome, BotPhase, Card, DealEnd, DealMode, DealResult, Level,
-    Match, Progress, SeatId, Team, bot_view_for, deal_for, readings, view_for,
+    Action, ActionError, ActionOutcome, BotPhase, Card, DealEnd, DealLog, DealMode, DealResult,
+    Level, Match, Progress, SeatId, Team, bot_view_for, deal_for, readings, view_for,
 };
 
 /// Longest allowed display name, in characters, after trimming (§6).
@@ -78,6 +80,10 @@ pub struct Room {
     version: u64,
     rng: StdRng,
     timings: RoomTimings,
+    /// Where finished deals go; `None` = they aren't saved.
+    recorder: Option<Recorder>,
+    /// The deal being played, if it's to be saved.
+    recording: Option<DealRecording>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -109,6 +115,10 @@ pub struct Table {
     last_result: Option<DealResult>,
     /// The most recent finished deal, shown in the lobby.
     last_deal: Option<DealEnd>,
+    /// For the recordings: a random id, picked at the match's first deal, and
+    /// how many of its deals are finished.
+    match_id: Option<u64>,
+    deals_finished: u32,
 }
 
 impl Table {
@@ -165,7 +175,14 @@ impl Room {
             version: 0,
             rng,
             timings,
+            recorder: None,
+            recording: None,
         }
+    }
+
+    pub fn with_recorder(mut self, recorder: Option<Recorder>) -> Self {
+        self.recorder = recorder;
+        self
     }
 
     /// Processes events one at a time until the room closes: its close timer
@@ -549,6 +566,13 @@ impl Room {
             tracing::info!("all 4 players are ready: starting a deal");
             let level = self.table.progress.deal_level();
             let hands = deal_for(self.deal_mode, level, &mut self.rng);
+            self.recording = self.recorder.is_some().then(|| DealRecording {
+                match_id: *self.table.match_id.get_or_insert_with(|| self.rng.random()),
+                deal_no: self.table.deals_finished + 1,
+                deal_mode: self.deal_mode,
+                bots: self.seats.each_ref().map(|slot| slot.bot),
+                hands: hands.each_ref().map(|hand| hand.cards().to_vec()),
+            });
             let m = Match::from_deal(
                 self.table.progress.clone(),
                 self.table.last_result.clone(),
@@ -669,7 +693,7 @@ impl Room {
         };
         match outcome {
             ActionOutcome::Applied => self.broadcast(),
-            ActionOutcome::DealOver(end) => self.end_deal(end),
+            ActionOutcome::DealOver(end, log) => self.end_deal(end, log),
             ActionOutcome::NeedsDeclaration { .. } => {
                 tracing::error!(seat = ?due.seat, "the bot's fallback move was ambiguous");
             }
@@ -721,22 +745,24 @@ impl Room {
                     },
                 );
             }
-            Ok(ActionOutcome::DealOver(end)) => self.end_deal(end),
+            Ok(ActionOutcome::DealOver(end, log)) => self.end_deal(end, log),
             Err(error) => self.reject_action(id, error),
         }
     }
 
     /// Every deal ends in the lobby, with the table updated for the next one
     /// (nobody ready yet).
-    fn end_deal(&mut self, end: DealEnd) {
+    fn end_deal(&mut self, end: DealEnd, log: DealLog) {
+        if let (Some(recorder), Some(recording)) = (&self.recorder, self.recording.take()) {
+            recorder.save(DealRecord::new(recording, &end, log));
+        }
         if end.summary.match_winner.is_some() {
             // A fresh table, but the lobby still shows the winning deal. The
             // seats unlock, so the absent ones are freed.
             tracing::info!("the match is over");
             self.table = Table {
-                progress: Progress::default(),
-                last_result: None,
                 last_deal: Some(end),
+                ..Table::default()
             };
             self.phase = RoomPhase::Lobby(Lobby::default());
             self.free_disconnected_seats();
@@ -745,6 +771,8 @@ impl Room {
                 progress: end.summary.after.clone(),
                 last_result: Some(end.summary.result.clone()),
                 last_deal: Some(end),
+                match_id: self.table.match_id,
+                deals_finished: self.table.deals_finished + 1,
             };
             self.phase = RoomPhase::Lobby(Lobby::default());
         }
@@ -760,6 +788,7 @@ impl Room {
             return;
         }
         tracing::info!("the deal was reset");
+        self.recording = None;
         self.phase = RoomPhase::Lobby(Lobby::default());
         // Resetting a match's first deal lands in an unlocked lobby, where
         // seats only exist while connected (§5.1).
@@ -876,8 +905,9 @@ mod tests {
     use crate::rules::test_util::{cards, hand};
     use crate::rules::{
         Bomb, Card, CardCount, Combo, DealStart, GameState, MatchView, PhaseView, Play, PlayerHand,
-        Rank, TrickEntry, full_deck, is_balanced,
+        Rank, TributeTask, TrickEntry, full_deck, is_balanced,
     };
+    use crate::server::record::tests::check_replay;
     use rand::SeedableRng;
     use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
     use tokio::task::JoinHandle;
@@ -1616,7 +1646,7 @@ mod tests {
             last_result: Some(DealResult {
                 order: vec![seat(0), seat(2)],
             }),
-            last_deal: None,
+            ..Table::default()
         }
     }
 
@@ -2923,6 +2953,128 @@ mod tests {
             bot_moves += 1;
         }
         panic!("the deal never ended");
+    }
+
+    /// The first play that is legal now, if any.
+    fn some_play(state: &RedactedState) -> Option<ClientMessage> {
+        let PhaseView::Playing {
+            your_hand,
+            level,
+            trick,
+            ..
+        } = &match_view(state).phase
+        else {
+            panic!("expected Playing");
+        };
+        let to_beat = trick.iter().rev().find_map(|entry| match entry {
+            TrickEntry::Played { play, .. } => Some(&play.combo),
+            TrickEntry::Passed { .. } => None,
+        });
+        let play = crate::rules::legal_plays(your_hand, to_beat, *level)
+            .into_iter()
+            .next()?;
+        Some(ClientMessage::Play {
+            cards: play.cards,
+            declared: Some(play.combo),
+        })
+    }
+
+    /// Plays as seat 0 until the deal ends, paying or returning tribute when
+    /// asked. The bots act on their own.
+    async fn finish_deal(h: &Harness, player: &mut Client) {
+        for _ in 0..2000 {
+            let state = player.last_state();
+            let RoomView::InGame(view) = &state.room else {
+                return;
+            };
+            let message = match &view.phase {
+                PhaseView::Playing { turn, .. } => (*turn == seat(0)).then(|| simple_move(&state)),
+                PhaseView::Tribute { your_task, .. } => your_task.as_ref().map(|task| match task {
+                    TributeTask::PayTribute { options } => {
+                        ClientMessage::PayTribute { card: options[0] }
+                    }
+                    TributeTask::ReturnTribute { options } => {
+                        ClientMessage::ReturnTribute { card: options[0] }
+                    }
+                }),
+            };
+            if let Some(message) = message {
+                h.send(player, message);
+                settle().await;
+            }
+            // Long enough for one bot to move.
+            tokio::time::sleep(Duration::from_millis(1550)).await;
+        }
+        panic!("the deal never ended");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn every_finished_deal_is_recorded_once_and_without_names() {
+        let (recorder, records) = Recorder::to_channel(10);
+        let room = Room::new(StdRng::seed_from_u64(7), timings()).with_recorder(Some(recorder));
+        let mut h = Harness::start_with(room);
+        let (mut josey, _, token) = h.join("Josey").await;
+        for (i, level) in [
+            (1, BotLevel::Easy),
+            (2, BotLevel::Medium),
+            (3, BotLevel::Hard),
+        ] {
+            h.send(&josey, set_bot(i, Some(level)));
+        }
+        settle().await;
+
+        // A deal that is reset isn't recorded and uses up no number.
+        h.send(&josey, ready(true));
+        h.send(&josey, ClientMessage::ResetDeal);
+        settle().await;
+        // (Resetting a match's first deal keeps the bots.)
+        h.send(&josey, ready(true));
+        settle().await;
+
+        // A play that is taken back isn't in the recording.
+        let mut taken_back = false;
+        while !taken_back {
+            let state = josey.last_state();
+            if turn(&state) == seat(0) {
+                if let Some(play) = some_play(&state) {
+                    let hand = your_hand(&state);
+                    h.send(&josey, play);
+                    settle().await;
+                    assert_ne!(your_hand(&josey.last_state()), hand);
+                    h.send(&josey, ClientMessage::TakeBack);
+                    settle().await;
+                    assert_eq!(your_hand(&josey.last_state()), hand);
+                    taken_back = true;
+                } else {
+                    h.send(&josey, ClientMessage::Pass);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(1550)).await;
+        }
+        finish_deal(&h, &mut josey).await;
+        // The match's second deal, then the first of a new match.
+        h.send(&josey, ready(true));
+        settle().await;
+        finish_deal(&h, &mut josey).await;
+        h.send(&josey, ClientMessage::NewMatch);
+        h.send(&josey, ready(true));
+        settle().await;
+        finish_deal(&h, &mut josey).await;
+        h.finish().await;
+
+        let records: Vec<DealRecord> = records.try_iter().map(|record| *record).collect();
+        assert_eq!(
+            records.iter().map(|r| r.deal_no).collect::<Vec<_>>(),
+            [1, 2, 1]
+        );
+        assert_eq!(records[0].match_id, records[1].match_id);
+        assert_ne!(records[1].match_id, records[2].match_id);
+        for record in &records {
+            check_replay(record);
+            let json = serde_json::to_string(record).unwrap();
+            assert!(json.contains(r#""seats":["Human","Easy","Medium","Hard"]"#));
+            assert!(!json.contains("Josey") && !json.contains(&token));
+        }
     }
 
     #[tokio::test(start_paused = true)]

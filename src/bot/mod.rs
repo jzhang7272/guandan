@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::rules::{Action, BotPhase, BotView, TributeTask, legal_plays};
 
 #[cfg(test)]
-mod arena;
+pub(crate) mod arena;
 pub mod easy;
 pub mod hard;
 pub mod medium;

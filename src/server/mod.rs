@@ -2,6 +2,8 @@
 //! one Room per invite code (LOBBY_FLOW_SPEC.md §5).
 
 pub mod protocol;
+pub mod record;
+pub mod recorder;
 pub mod registry;
 pub mod room;
 pub mod ws;

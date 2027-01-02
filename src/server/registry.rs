@@ -12,6 +12,7 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use tokio::sync::mpsc;
 
+use super::recorder::Recorder;
 use super::room::{Room, RoomEvent, RoomTimings};
 
 /// The most rooms one server keeps open at once.
@@ -70,6 +71,8 @@ pub struct Registry {
     rng: Mutex<StdRng>,
     timings: RoomTimings,
     max_rooms: usize,
+    /// Given to every Room; `None` = finished deals aren't saved.
+    recorder: Option<Recorder>,
 }
 
 impl Registry {
@@ -80,7 +83,14 @@ impl Registry {
             rng: Mutex::new(rng),
             timings,
             max_rooms,
+            recorder: None,
         }
+    }
+
+    /// Saves every room's finished deals with `recorder`.
+    pub fn with_recorder(mut self, recorder: Option<Recorder>) -> Self {
+        self.recorder = recorder;
+        self
     }
 
     /// Opens a new room under an unused code and spawns its task. When the
@@ -105,7 +115,8 @@ impl Registry {
                     break code;
                 }
             };
-            let room = Room::new(StdRng::from_rng(&mut *rng), self.timings);
+            let room = Room::new(StdRng::from_rng(&mut *rng), self.timings)
+                .with_recorder(self.recorder.clone());
             rooms.insert(code.clone(), events);
             (code, room)
         }; // Both locks are released here.
