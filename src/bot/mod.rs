@@ -8,6 +8,7 @@ use crate::rules::{Action, BotPhase, BotView, TributeTask, legal_plays};
 #[cfg(test)]
 mod arena;
 pub mod easy;
+pub mod hard;
 pub mod medium;
 pub mod memory;
 pub mod plan;
@@ -23,24 +24,16 @@ pub enum BotLevel {
     Hard,
 }
 
-impl BotLevel {
-    /// Whether this level can be chosen yet: Easy and Medium; Hard is
-    /// BOTS_SPEC.md §8 step 7.
-    pub fn is_available(self) -> bool {
-        matches!(self, BotLevel::Easy | BotLevel::Medium)
-    }
-}
-
 /// The rules bot's move now (Easy's, and every level's quick answer), or
-/// `None` if it has nothing to do. Medium's search runs on the bot thread
-/// (`worker::think`); this is what it plays when the search has no answer
-/// in time.
+/// `None` if it has nothing to do. Medium and Hard think on the bot thread
+/// (`worker::think`); this is what they play when that has no answer in
+/// time.
 pub fn decide(view: &BotView) -> Option<Action> {
     easy::decide(view, &Style::default())
 }
 
 /// Whether `level` thinks on the bot thread.
-pub fn searches(level: BotLevel) -> bool {
+pub fn thinks(level: BotLevel) -> bool {
     matches!(level, BotLevel::Medium | BotLevel::Hard)
 }
 

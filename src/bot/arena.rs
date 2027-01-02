@@ -14,6 +14,7 @@ use crate::rules::{
 
 use super::Style;
 use super::easy;
+use super::hard;
 use super::medium::{self, Budget};
 
 /// A bot: what it does given its view, or `None` with nothing to do.
@@ -31,6 +32,11 @@ pub fn medium_policy<const PLAYOUTS: usize>(view: &BotView, rng: &mut StdRng) ->
         deadline: None,
     };
     medium::decide(view, &Style::default(), &budget, rng)
+}
+
+/// Hard, which needs no randomness.
+pub fn hard_policy(view: &BotView, _rng: &mut StdRng) -> Option<Action> {
+    hard::decide(view)
 }
 
 /// The baseline: any legal move, at random (passing counts as one).
@@ -216,6 +222,11 @@ mod tests {
     }
 
     #[test]
+    fn hard_bots_play_legal_moves() {
+        play([hard_policy; 4], 10, 8);
+    }
+
+    #[test]
     fn random_bots_play_legal_moves() {
         play([random_policy; 4], 30, 2);
     }
@@ -367,6 +378,30 @@ mod tests {
     #[ignore]
     fn medium_60_beats_easy() {
         medium_vs_easy(medium_policy::<60>);
+    }
+
+    /// Hard against Medium at about what 0.1 s buys on a fast core, in both
+    /// seatings. `cargo test --release hard_beats_medium -- --ignored
+    /// --nocapture`; `HARD_DEALS` sets the deals per seating (default 160).
+    #[test]
+    #[ignore]
+    fn hard_beats_medium() {
+        let deals = std::env::var("HARD_DEALS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(160);
+        let medium = medium_policy::<150> as Policy;
+        let first = play_parallel([hard_policy, medium, hard_policy, medium], deals, 11, 8);
+        let second = play_parallel([medium, hard_policy, medium, hard_policy], deals, 12, 8);
+        let n = first.deals + second.deals;
+        let won = first.a_won + (second.deals - second.a_won);
+        let rate = won as f64 / n as f64;
+        println!(
+            "Hard won {:.1}% of deals ({won} / {n}); points per deal {:+.3}",
+            100.0 * rate,
+            (first.a_points - second.a_points) as f64 / n as f64
+        );
+        assert!(rate > 0.55);
     }
 
     /// How much CPU Medium's decisions take: 3 Medium bots and an Easy one

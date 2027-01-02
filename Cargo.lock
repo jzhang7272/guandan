@@ -214,6 +214,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "futures-util",
+ "guandan_rl",
  "rand",
  "serde",
  "serde_json",
@@ -223,6 +224,10 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
 ]
+
+[[package]]
+name = "guandan_rl"
+version = "1.16.2"
 
 [[package]]
 name = "http"

@@ -22,6 +22,7 @@ no separate frontend build, no external services.
 - Automatic reconnection during a match: refresh a tab, or come back on
   another device under the same name, and you get your seat and hand back.
   (Before the first deal, leaving the lobby frees your seat.)
+- Computer players can fill empty seats: Easy, Medium or Hard.
 - State is in memory only. Restarting the server ends any game in progress.
 
 ## Requirements
@@ -136,6 +137,8 @@ src/
   rules/     Pure game logic: cards, ranking, combos, readings (incl. wildcards),
              tricks, tribute, levels, the match state machine, per-player views.
              No IO; unit-tested in isolation.
+  bot/       The computer players. They see only what a person in their seat
+             could. Medium and Hard think on one thread of their own.
   server/    The WebSocket protocol, the Room (one game: lobby, sessions,
              reconnection, timers), the Registry (every open game, by invite
              code), and the axum router.
@@ -149,7 +152,12 @@ client/      The browser client: plain HTML + native ES modules, no build step.
   assets/    Images: guandan.png (192px tab/home-screen icon, served) and
              guandan-full.png (the full-size source image, not served).
 fixtures/    Golden JSON for every wire message (see fixtures/README.md).
+vendor/      guandan_rl: the neural network the Hard bot plays with.
 ```
+
+The Hard bot's network was trained by
+[guandan-rl](https://github.com/wlx7/guandan-rl) (MIT license). See
+`vendor/guandan_rl/README.md` for what we use and what we changed.
 
 The server is authoritative: the client contains no game rules. It sends
 the cards you picked, and the server decides whether the play is legal. If a

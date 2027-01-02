@@ -181,9 +181,8 @@ function renderTeam(team, s, lobby) {
   el("div", { class: "lobby-spots" }, spots));
 }
 
-// The bot levels the server offers (BotLevel::is_available); Hard comes
-// later (BOTS_SPEC.md §8).
-const BOT_LEVELS = ["Easy", "Medium"];
+// The bot levels (the server's BotLevel).
+const BOT_LEVELS = ["Easy", "Medium", "Hard"];
 
 function renderSpot(seat, s, lobby) {
   const info = s.seats?.[seat] || { display_name: null, connected: false };

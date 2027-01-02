@@ -1,12 +1,13 @@
-//! The bot thread (BOTS_SPEC.md §6): where Medium (and later Hard) think,
+//! The bot thread (BOTS_SPEC.md §6): where Medium and Hard think,
 //! away from the threads that serve the game.
 //!
 //! - **One thread for the whole server**, fed by a queue: bots think one at
 //!   a time, so together they never use more than one core, and the game's
 //!   own threads stay free for the humans.
 //! - **Thinking hides inside the pause.** A job comes with a deadline, the
-//!   time its move is due; the search stops before it. A job still queued
-//!   at its deadline is skipped, and the Room plays the rules move.
+//!   time its move is due; Medium's search stops before it, and Hard takes
+//!   a few milliseconds. A job still queued at its deadline is skipped, and
+//!   the Room plays the rules move.
 //! - **A CPU budget.** Over time bots may think for at most
 //!   `BOT_CPU_SHARE` of one core (env var, default 10 %), averaged over a
 //!   minute. With the budget spent, jobs are answered with no move, the
@@ -23,13 +24,13 @@ use tokio::sync::oneshot;
 use crate::rules::{Action, BotView};
 
 use super::medium::{self, Budget};
-use super::{BotLevel, Style};
+use super::{BotLevel, Style, hard};
 
 /// The longest a Medium search may take (BOTS_SPEC.md §5.4).
 const MEDIUM_THINK: Duration = Duration::from_millis(100);
 /// Stop this long before the move's deadline, to leave time to answer.
 const MARGIN: Duration = Duration::from_millis(20);
-/// Below this, a search isn't worth starting.
+/// Below this, thinking isn't worth starting.
 const MIN_THINK: Duration = Duration::from_millis(5);
 /// The budget is averaged over this long: it holds at most `share × WINDOW`
 /// of thinking, and refills at `share`.
@@ -100,19 +101,21 @@ impl Worker {
             return None; // the Room moved on (a take back, a new version)
         }
         let time_left = job.deadline.saturating_duration_since(now + MARGIN);
-        let think = match job.level {
-            BotLevel::Easy => return None,
-            BotLevel::Medium | BotLevel::Hard => MEDIUM_THINK,
-        };
-        let allowed = think.min(time_left).min(self.budget.available(now));
+        let allowed = time_left.min(self.budget.available(now));
         if allowed < MIN_THINK {
             return None;
         }
-        let budget = Budget {
-            playouts: usize::MAX,
-            deadline: Some(now + allowed),
+        let action = match job.level {
+            BotLevel::Easy => return None,
+            BotLevel::Medium => {
+                let budget = Budget {
+                    playouts: usize::MAX,
+                    deadline: Some(now + allowed.min(MEDIUM_THINK)),
+                };
+                medium::decide(&job.view, &Style::default(), &budget, &mut self.rng)
+            }
+            BotLevel::Hard => hard::decide(&job.view),
         };
-        let action = medium::decide(&job.view, &Style::default(), &budget, &mut self.rng);
         self.budget.spend(Instant::now() - now);
         action
     }
@@ -234,6 +237,18 @@ mod tests {
             "{:?}",
             now.elapsed()
         );
+    }
+
+    #[test]
+    fn a_hard_job_gets_the_networks_move() {
+        let now = Instant::now();
+        let mut w = worker(0.1, now);
+        let (job, _answer) = job(BotLevel::Hard, now + Duration::from_secs(1));
+        let action = w.run(&job, now);
+        assert!(action.is_some());
+        assert_eq!(action, hard::decide(&view()));
+        // Its time counts against the budget, like a search.
+        assert!(w.budget.left < w.budget.capacity());
     }
 
     #[test]

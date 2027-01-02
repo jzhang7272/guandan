@@ -1220,7 +1220,7 @@ async function checkBots() {
     eq(bots[0]?.querySelector(".spot-name-text")?.textContent, "Bot", "lobby: a bot's name");
     const picker = bots[0]?.querySelector("select.spot-bot-level");
     eq(picker?.value, "Easy", "lobby: a bot's level");
-    eq([...(picker?.options ?? [])].map((o) => o.textContent), ["Easy", "Medium"], "lobby: levels to choose from");
+    eq([...(picker?.options ?? [])].map((o) => o.textContent), ["Easy", "Medium", "Hard"], "lobby: levels to choose from");
     ok(bots.every((b) => b.querySelector(".spot-tick")), "lobby: bots show as ready");
     eq(lobby.querySelectorAll(".spot-add-bot").length, 0, "lobby: no empty seat, no Add bot");
     ok(!(lobby.querySelector(".lobby-waiting")?.textContent ?? "").includes("Bot"),
@@ -1228,10 +1228,10 @@ async function checkBots() {
 
     // Changing the level sends SetBot with the new level.
     let before = store.log.length;
-    picker.value = "Medium";
+    picker.value = "Hard";
     picker.dispatchEvent(new Event("change"));
     let changed = store.log.slice(before).map((l) => l.msg).filter((m) => m?.type === "SetBot");
-    eq(changed, [{ type: "SetBot", seat: 1, level: "Medium" }], "lobby: the dropdown changes the level");
+    eq(changed, [{ type: "SetBot", seat: 1, level: "Hard" }], "lobby: the dropdown changes the level");
 
     // Removing a bot sends SetBot with level null.
     before = store.log.length;

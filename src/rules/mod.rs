@@ -33,7 +33,7 @@ pub(crate) mod test_util;
 // add it here rather than reaching into the submodule path.
 pub use card::{Card, Face, JokerColor, Rank, SeatId, Suit, Team, full_deck};
 pub use combo::{Bomb, Combo, Play, beats, bomb_tier};
-pub use deal::{DealMode, DealResult, deal_for};
+pub use deal::{DealMode, DealResult, DealStart, deal_for};
 pub use error::ActionError;
 pub use level::Progress;
 pub use match_::{Action, ActionOutcome, DealEnd, Match};
@@ -47,9 +47,9 @@ pub use view::{BotPhase, BotView, MatchView, TributeTask, bot_view_for, view_for
 // non-test code starts using one of them, move it into the list above and
 // delete it here (a duplicate re-export is a compile error).
 #[cfg(test)]
-pub(crate) use deal::is_balanced;
+pub use deal::Exchange;
 #[cfg(test)]
-pub use deal::{DealStart, Exchange};
+pub(crate) use deal::is_balanced;
 #[cfg(test)]
 pub(crate) use hand::PlayerHand;
 #[cfg(test)]

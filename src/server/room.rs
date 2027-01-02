@@ -68,8 +68,9 @@ pub struct Room {
     close_at: Option<Instant>,
     /// A bot's next move, waiting out its pause (BOTS_SPEC.md §4).
     bot_due: Option<BotDue>,
-    /// For a Medium bot's `bot_due`: its search on the bot thread, due by
-    /// the same time (BOTS_SPEC.md §6). Dropping it cancels the search.
+    /// For a Medium or Hard bot's `bot_due`: its thinking on the bot
+    /// thread, due by the same time (BOTS_SPEC.md §6). Dropping it cancels
+    /// that.
     bot_thinking: Option<bot::worker::Answer>,
     /// Bumped by every broadcast, i.e. every change anyone can see. A bot
     /// move planned for an older version is stale (someone took back, a
@@ -576,10 +577,6 @@ impl Room {
             self.reject(id, SessionError::SeatTaken);
             return;
         }
-        if level.is_some_and(|level| !level.is_available()) {
-            self.reject(id, SessionError::BotUnavailable);
-            return;
-        }
         slot.bot = level;
         if let RoomPhase::Lobby(lobby) = &mut self.phase {
             // A seat's own flag means nothing for a bot; clear it so a
@@ -619,10 +616,10 @@ impl Room {
             seat,
             version: self.version,
         });
-        // A searching bot thinks during its pause, on the bot thread.
+        // Medium and Hard think during the pause, on the bot thread.
         self.bot_thinking = seat.and_then(|seat| {
             let level = self.seats[seat.index()].bot?;
-            bot::searches(level).then(|| {
+            bot::thinks(level).then(|| {
                 let deadline = std::time::Instant::now() + pause;
                 bot::worker::think(bot_view_for(m, seat), level, deadline)
             })
@@ -645,13 +642,13 @@ impl Room {
             return; // stale: `schedule_bot` plans again
         }
         let view = bot_view_for(m, due.seat);
-        // The search's answer if it's in; otherwise the rules move.
-        let searched = thinking.and_then(|mut answer| answer.try_recv().ok().flatten());
-        if searched.is_none() && bot::searches(level) {
+        // The bot thread's answer if it's in; otherwise the rules move.
+        let thought = thinking.and_then(|mut answer| answer.try_recv().ok().flatten());
+        if thought.is_none() && bot::thinks(level) {
             // Late (the bot thread was busy), or the CPU budget is spent.
-            tracing::info!(seat = ?due.seat, "a bot's search had no answer in time: rules move");
+            tracing::info!(seat = ?due.seat, "a bot had no answer in time: rules move");
         }
-        let Some(action) = searched.or_else(|| bot::decide(&view)) else {
+        let Some(action) = thought.or_else(|| bot::decide(&view)) else {
             return;
         };
         let outcome = match m.apply(due.seat, action.clone()) {
@@ -2807,6 +2804,9 @@ mod tests {
         h.send(&josey, set_bot(1, Some(BotLevel::Medium)));
         settle().await;
         assert_eq!(josey.last_state().seats[1].bot, Some(BotLevel::Medium));
+        h.send(&josey, set_bot(1, Some(BotLevel::Hard)));
+        settle().await;
+        assert_eq!(josey.last_state().seats[1].bot, Some(BotLevel::Hard));
         h.send(&josey, easy_bot(1));
         settle().await;
         assert_eq!(josey.last_state().seats[1].bot, Some(BotLevel::Easy));
@@ -2823,11 +2823,6 @@ mod tests {
         // A human's seat, connected or not.
         let replies = h.request(&mut josey, easy_bot(1)).await;
         assert_eq!(replies, vec![rejected(SessionError::SeatTaken)]);
-        // A level that isn't built yet.
-        let replies = h
-            .request(&mut josey, set_bot(2, Some(BotLevel::Hard)))
-            .await;
-        assert_eq!(replies, vec![rejected(SessionError::BotUnavailable)]);
         h.finish().await;
     }
 
@@ -2882,6 +2877,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn one_human_and_three_medium_bots_play_a_whole_deal() {
         whole_deal_with(BotLevel::Medium).await;
+    }
+
+    /// The same handoff for Hard (also rules moves, with the clock paused).
+    #[tokio::test(start_paused = true)]
+    async fn one_human_and_three_hard_bots_play_a_whole_deal() {
+        whole_deal_with(BotLevel::Hard).await;
     }
 
     async fn whole_deal_with(level: BotLevel) {

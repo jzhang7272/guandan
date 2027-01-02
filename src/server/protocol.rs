@@ -147,9 +147,6 @@ pub enum SessionError {
     /// finished where, so seats can't change).
     #[error("Seats are locked during a match; start a new match to change seats")]
     SeatsLocked,
-    /// SetBot with a level that isn't built yet (BOTS_SPEC.md §8).
-    #[error("That bot isn't available yet")]
-    BotUnavailable,
     /// UpdateSettings with no declaring team once a deal has been played.
     #[error("Once a deal has been played, a team must be declaring")]
     InvalidSettings,

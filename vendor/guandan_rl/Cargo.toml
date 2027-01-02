@@ -1,0 +1,9 @@
+[package]
+name = "guandan_rl"
+version = "1.16.2"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# No dependencies, on purpose.
+[dependencies]
