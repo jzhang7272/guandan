@@ -111,7 +111,7 @@ pub fn decide_searched(
         .min()
         .unwrap_or(99);
     let worth_it = match current {
-        // A partner's trick is theirs to keep.
+        // On a partner's trick the rules decide.
         Some((owner, _)) => owner != seat.partner(),
         None => opponent_min <= 10,
     };
