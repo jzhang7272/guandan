@@ -556,8 +556,7 @@ want a different variant:
    finish places as usual, so seats can't change mid-match. A deal may also
    be abandoned and dealt again (**Redeal**, 重新发牌); this changes nothing
    but the cards.
-   Not in the official rules; a convenience for friendly play and testing
-   (see `LOBBY_FLOW_SPEC.md`).
+   Not in the official rules; a convenience for friendly play and testing.
 10. **Taking back a play or a pass.** After making a **play or a pass**, a
    player may take it back as long as **no other player has acted since**.
    Taking it back restores exactly the state before it: the cards return to
@@ -569,16 +568,14 @@ want a different variant:
    back (a finished trick stays finished, so a chain stops at the lead), and
    neither can a play that **ended the deal**. Tributes and
    returns can't be taken back. Everyone is told when a play is taken back. Not in the
-   official rules; a convenience for friendly play (see
-   `GAME_PAGE_V3_SPEC.md` §1).
+   official rules; a convenience for friendly play.
 11. **Balanced deal (optional).** A table setting, **Random** (the default:
    a plain shuffle) or **Balanced**. Balanced still shuffles at random but
    reshuffles until **each team holds one wildcard** and the two teams'
    **bomb counts differ by at most 1**, counting a bomb as 4 or more
    *natural* cards of one rank (no wildcards; straight flushes and the
    joker bomb don't count). Every deal that passes is equally likely.
-   Tribute and the first lead work as usual. Not in the official rules
-   (see `docs/BALANCED_DEAL_SPEC.md`).
+   Tribute and the first lead work as usual. Not in the official rules.
 
 ### Variants and official provisions *not* used
 
