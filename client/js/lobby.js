@@ -213,7 +213,7 @@ function renderSpot(seat, s, lobby) {
           title: t("lobby.removeBot"),
           "aria-label": t("lobby.removeBot"),
           onClick: () => send({ type: "SetBot", seat, level: null }),
-        }, "×")));
+        }, t("lobby.remove"))));
   }
 
   if (!info.display_name) {

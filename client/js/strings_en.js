@@ -71,14 +71,16 @@ export const EN = {
   "lobby.sitHere": "Sit here",
   "lobby.empty": "Empty",
   "lobby.addBot": "Add bot",
-  "lobby.addBotTitle": "Fill this seat with a computer player (Medium; you can change its level)",
+  "lobby.addBotTitle": "Fill this seat with a computer player (Intermediate; you can change its level)",
   "lobby.botLevel": "Bot level",
+  "lobby.remove": "Remove",
   "lobby.removeBot": "Remove bot",
   "bot.short": "Bot", // a bot's name in its lobby spot (the direction is shown above it)
   "bot.name": ({ dir }) => `${dir} Bot`, // a bot's name everywhere else, e.g. "East Bot"
-  "bot.level.Easy": "Easy",
-  "bot.level.Medium": "Medium",
-  "bot.level.Hard": "Hard",
+  // The server calls these Easy, Medium and Hard.
+  "bot.level.Easy": "Beginner",
+  "bot.level.Medium": "Intermediate",
+  "bot.level.Hard": "Expert",
   "lobby.imReady": "I'm ready",
   "lobby.readyOn": "Ready ✓",
   "lobby.readyTitle": "Click when you're ready to start",

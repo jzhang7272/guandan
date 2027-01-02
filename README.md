@@ -22,7 +22,8 @@ no separate frontend build, no external services.
 - Automatic reconnection during a match: refresh a tab, or come back on
   another device under the same name, and you get your seat and hand back.
   (Before the first deal, leaving the lobby frees your seat.)
-- Computer players can fill empty seats: Easy, Medium or Hard.
+- Computer players can fill empty seats: Beginner, Intermediate or
+  Expert (the code calls them Easy, Medium and Hard).
 - State is in memory only. Restarting the server ends any game in progress.
 
 ## Requirements

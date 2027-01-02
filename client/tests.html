@@ -1220,7 +1220,7 @@ async function checkBots() {
     eq(bots[0]?.querySelector(".spot-name-text")?.textContent, "Bot", "lobby: a bot's name");
     const picker = bots[0]?.querySelector("select.spot-bot-level");
     eq(picker?.value, "Easy", "lobby: a bot's level");
-    eq([...(picker?.options ?? [])].map((o) => o.textContent), ["Easy", "Medium", "Hard"], "lobby: levels to choose from");
+    eq([...(picker?.options ?? [])].map((o) => o.textContent), ["Beginner", "Intermediate", "Expert"], "lobby: levels to choose from");
     ok(bots.every((b) => b.querySelector(".spot-tick")), "lobby: bots show as ready");
     eq(lobby.querySelectorAll(".spot-add-bot").length, 0, "lobby: no empty seat, no Add bot");
     ok(!(lobby.querySelector(".lobby-waiting")?.textContent ?? "").includes("Bot"),
@@ -1237,7 +1237,7 @@ async function checkBots() {
     before = store.log.length;
     bots[0].querySelector(".spot-remove").click();
     let out = store.log.slice(before).map((l) => l.msg).filter((m) => m?.type === "SetBot");
-    eq(out, [{ type: "SetBot", seat: 1, level: null }], "lobby: × removes the bot");
+    eq(out, [{ type: "SetBot", seat: 1, level: null }], "lobby: Remove removes the bot");
 
     // An empty seat offers Add bot, which adds a Medium bot.
     store.state = await load("state_lobby");
@@ -1260,7 +1260,7 @@ async function checkBots() {
     const zh = renderLobby();
     eq(zh.querySelector(".is-bot .spot-name-text")?.textContent, "机器人", "zh lobby: a bot's name");
     const zhPicker = zh.querySelector("select.spot-bot-level");
-    eq(zhPicker?.options[zhPicker.selectedIndex]?.textContent, "简单", "zh lobby: a bot's level");
+    eq(zhPicker?.options[zhPicker.selectedIndex]?.textContent, "初级", "zh lobby: a bot's level");
     store.state = await load("state_playing_with_bots");
     ok(renderGame().textContent.includes("东家机器人"), "zh game: 东家机器人");
   } finally {
