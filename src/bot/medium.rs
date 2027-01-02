@@ -19,14 +19,14 @@ use crate::rules::{
 
 use super::Style;
 use super::easy::{self, choose_play, is_control, strength, without};
-use super::memory::{Memory, deal_rest};
+use super::memory::Memory;
 use super::plan::{Plan, Planned, plan_hand};
 use super::sim::{Sim, score};
 
 /// How much a search may do: at most `playouts` simulated deals, and
-/// nothing past `deadline`. It always finishes a round (every candidate on
-/// one guess) once started, so it may run over the deadline by one round;
-/// with too little budget for one round it plays the rules move.
+/// nothing past `deadline` (it may run over by one playout, and drops an
+/// unfinished round). With too little budget for one round (every
+/// candidate on one guess) it plays the rules move.
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
     pub playouts: usize,
@@ -133,11 +133,13 @@ pub fn decide_searched(
     let mut rounds = 0usize;
     let mut playouts = 0usize;
     let mut world = [const { Vec::new() }; 4];
-    while playouts + candidates.len() <= budget.playouts
-        && budget.deadline.is_none_or(|d| Instant::now() < d)
-    {
+    let out_of_time = || budget.deadline.is_some_and(|d| Instant::now() >= d);
+    'rounds: while playouts + candidates.len() <= budget.playouts && !out_of_time() {
         memory.guess(seat, &view.hand, &unseen, card_counts, rng, &mut world);
         for (candidate, result) in candidates.iter().zip(&mut scores) {
+            if out_of_time() {
+                break 'rounds; // an unfinished round doesn't count
+            }
             let mut sim = Sim::new(
                 view.level,
                 world.clone(),
@@ -290,6 +292,7 @@ fn unseen_cards(view: &BotView, history: &[TrickEntry], counts: &[u8; 4]) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bot::memory::deal_rest;
     use crate::rules::test_util::cards;
     use crate::rules::{DealStart, Face, Level, Progress, Rank};
     use rand::SeedableRng;

@@ -68,6 +68,9 @@ pub struct Room {
     close_at: Option<Instant>,
     /// A bot's next move, waiting out its pause (BOTS_SPEC.md §4).
     bot_due: Option<BotDue>,
+    /// For a Medium bot's `bot_due`: its search on the bot thread, due by
+    /// the same time (BOTS_SPEC.md §6). Dropping it cancels the search.
+    bot_thinking: Option<bot::worker::Answer>,
     /// Bumped by every broadcast, i.e. every change anyone can see. A bot
     /// move planned for an older version is stale (someone took back, a
     /// player reconnected…) and is planned again.
@@ -157,6 +160,7 @@ impl Room {
             phase: RoomPhase::Lobby(Lobby::default()),
             close_at: None,
             bot_due: None,
+            bot_thinking: None,
             version: 0,
             rng,
             timings,
@@ -594,11 +598,13 @@ impl Room {
     fn schedule_bot(&mut self) {
         let RoomPhase::InDeal(m) = &self.phase else {
             self.bot_due = None;
+            self.bot_thinking = None;
             return;
         };
         if self.connection_seat.is_empty() {
             // Nobody is watching: wait, and spend no CPU.
             self.bot_due = None;
+            self.bot_thinking = None;
             return;
         }
         if self.bot_due.is_some_and(|due| due.version == self.version) {
@@ -607,10 +613,19 @@ impl Room {
         let seat = SeatId::ALL.into_iter().find(|&seat| {
             self.seats[seat.index()].bot.is_some() && must_act(&bot_view_for(m, seat).phase, seat)
         });
+        let pause = Duration::from_millis(self.rng.random_range(BOT_PAUSE_MS));
         self.bot_due = seat.map(|seat| BotDue {
-            at: Instant::now() + Duration::from_millis(self.rng.random_range(BOT_PAUSE_MS)),
+            at: Instant::now() + pause,
             seat,
             version: self.version,
+        });
+        // A searching bot thinks during its pause, on the bot thread.
+        self.bot_thinking = seat.and_then(|seat| {
+            let level = self.seats[seat.index()].bot?;
+            bot::searches(level).then(|| {
+                let deadline = std::time::Instant::now() + pause;
+                bot::worker::think(bot_view_for(m, seat), level, deadline)
+            })
         });
     }
 
@@ -619,6 +634,7 @@ impl Room {
         let Some(due) = self.bot_due.take() else {
             return;
         };
+        let thinking = self.bot_thinking.take();
         let RoomPhase::InDeal(m) = &mut self.phase else {
             return;
         };
@@ -629,7 +645,13 @@ impl Room {
             return; // stale: `schedule_bot` plans again
         }
         let view = bot_view_for(m, due.seat);
-        let Some(action) = bot::decide(level, &view) else {
+        // The search's answer if it's in; otherwise the rules move.
+        let searched = thinking.and_then(|mut answer| answer.try_recv().ok().flatten());
+        if searched.is_none() && bot::searches(level) {
+            // Late (the bot thread was busy), or the CPU budget is spent.
+            tracing::info!(seat = ?due.seat, "a bot's search had no answer in time: rules move");
+        }
+        let Some(action) = searched.or_else(|| bot::decide(&view)) else {
             return;
         };
         let outcome = match m.apply(due.seat, action.clone()) {
@@ -2779,6 +2801,19 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_bots_level_can_be_changed() {
+        let mut h = Harness::start();
+        let (mut josey, _, _) = h.join("Josey").await;
+        h.send(&josey, set_bot(1, Some(BotLevel::Medium)));
+        settle().await;
+        assert_eq!(josey.last_state().seats[1].bot, Some(BotLevel::Medium));
+        h.send(&josey, easy_bot(1));
+        settle().await;
+        assert_eq!(josey.last_state().seats[1].bot, Some(BotLevel::Easy));
+        h.finish().await;
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn set_bot_refusals() {
         let mut h = Harness::start();
         let (mut josey, _, _) = h.join("Josey").await;
@@ -2838,10 +2873,22 @@ mod tests {
     /// before moving.
     #[tokio::test(start_paused = true)]
     async fn one_human_and_three_bots_play_a_whole_deal() {
+        whole_deal_with(BotLevel::Easy).await;
+    }
+
+    /// Medium bots send their searches to the bot thread. With the clock
+    /// paused a search never finishes within the pause, so they play rules
+    /// moves; this checks the handoff keeps the game going.
+    #[tokio::test(start_paused = true)]
+    async fn one_human_and_three_medium_bots_play_a_whole_deal() {
+        whole_deal_with(BotLevel::Medium).await;
+    }
+
+    async fn whole_deal_with(level: BotLevel) {
         let mut h = Harness::start();
         let (mut josey, _, _) = h.join("Josey").await;
         for i in 1..=3 {
-            h.send(&josey, easy_bot(i));
+            h.send(&josey, set_bot(i, Some(level)));
         }
         h.send(&josey, ready(true));
         settle().await;

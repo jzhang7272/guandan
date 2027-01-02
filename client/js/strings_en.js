@@ -71,7 +71,8 @@ export const EN = {
   "lobby.sitHere": "Sit here",
   "lobby.empty": "Empty",
   "lobby.addBot": "Add bot",
-  "lobby.addBotTitle": "Fill this seat with an Easy computer player",
+  "lobby.addBotTitle": "Fill this seat with a computer player (Medium; you can change its level)",
+  "lobby.botLevel": "Bot level",
   "lobby.removeBot": "Remove bot",
   "bot.short": "Bot", // a bot's name in its lobby spot (the direction is shown above it)
   "bot.name": ({ dir }) => `${dir} Bot`, // a bot's name everywhere else, e.g. "East Bot"

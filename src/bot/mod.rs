@@ -8,15 +8,11 @@ use crate::rules::{Action, BotPhase, BotView, TributeTask, legal_plays};
 #[cfg(test)]
 mod arena;
 pub mod easy;
-// Medium plays only in tests and the arena until the Room runs it
-// (BOTS_SPEC.md §8 step 6).
-#[allow(dead_code)]
 pub mod medium;
-#[allow(dead_code)]
 pub mod memory;
 pub mod plan;
-#[allow(dead_code)]
 pub mod sim;
+pub mod worker;
 
 /// A bot seat's difficulty (BOTS_SPEC.md §1). On the wire a bare string,
 /// e.g. `"Easy"`.
@@ -28,19 +24,24 @@ pub enum BotLevel {
 }
 
 impl BotLevel {
-    /// Whether this level can be chosen yet: only Easy is built so far
-    /// (BOTS_SPEC.md §8; Medium and Hard are steps 6 and 7).
+    /// Whether this level can be chosen yet: Easy and Medium; Hard is
+    /// BOTS_SPEC.md §8 step 7.
     pub fn is_available(self) -> bool {
-        self == BotLevel::Easy
+        matches!(self, BotLevel::Easy | BotLevel::Medium)
     }
 }
 
-/// What a bot of `level` does now, or `None` if it has nothing to do.
-pub fn decide(level: BotLevel, view: &BotView) -> Option<Action> {
-    match level {
-        // Only Easy is built; the server refuses the others (`is_available`).
-        BotLevel::Easy | BotLevel::Medium | BotLevel::Hard => easy::decide(view, &Style::default()),
-    }
+/// The rules bot's move now (Easy's, and every level's quick answer), or
+/// `None` if it has nothing to do. Medium's search runs on the bot thread
+/// (`worker::think`); this is what it plays when the search has no answer
+/// in time.
+pub fn decide(view: &BotView) -> Option<Action> {
+    easy::decide(view, &Style::default())
+}
+
+/// Whether `level` thinks on the bot thread.
+pub fn searches(level: BotLevel) -> bool {
+    matches!(level, BotLevel::Medium | BotLevel::Hard)
 }
 
 /// The plainest legal move, for when a bot's own choice was refused (a

@@ -181,19 +181,31 @@ function renderTeam(team, s, lobby) {
   el("div", { class: "lobby-spots" }, spots));
 }
 
+// The bot levels the server offers (BotLevel::is_available); Hard comes
+// later (BOTS_SPEC.md §8).
+const BOT_LEVELS = ["Easy", "Medium"];
+
 function renderSpot(seat, s, lobby) {
   const info = s.seats?.[seat] || { display_name: null, connected: false };
   const dir = el("span", { class: "spot-dir" }, seatDirection(seat));
 
-  // A bot (BOTS_SPEC.md §3.3): its level, always ready, and a remove button.
-  // Anyone may add or remove one, even between deals.
+  // A bot (BOTS_SPEC.md §3.3): its level (a dropdown to change it), always
+  // ready, and a remove button. Anyone may add, change or remove one, even
+  // between deals.
   if (info.bot) {
+    const levelId = `bot-level-${seat}`; // main.js keeps focus across re-renders by id
     return el("div", { class: "lobby-spot is-bot" },
       el("div", { class: "spot-who" },
         dir,
         el("div", { class: "spot-name" },
           el("span", { class: "spot-name-text" }, t("bot.short")),
-          el("span", { class: "spot-bot-level" }, t(`bot.level.${info.bot}`)))),
+          el("select", {
+            id: levelId,
+            class: "spot-bot-level",
+            "aria-label": t("lobby.botLevel"),
+            onChange: (ev) => send({ type: "SetBot", seat, level: ev.currentTarget.value }),
+          }, BOT_LEVELS.map((lv) =>
+            el("option", { value: lv, selected: lv === info.bot }, t(`bot.level.${lv}`)))))),
       el("div", { class: "spot-end" },
         el("span", { class: "spot-tick", title: t("lobby.ready"), "aria-label": t("lobby.ready") }, "✓"),
         el("button", {
@@ -208,12 +220,12 @@ function renderSpot(seat, s, lobby) {
   if (!info.display_name) {
     // Seats are locked between the deals of a match (the next deal's tribute
     // depends on who finished where): no "Sit here" then, but a bot may
-    // still fill the seat. Only Easy bots exist so far.
+    // still fill the seat. A new bot is Medium (user decision, 2027-01-01).
     const addBot = el("button", {
       type: "button",
       class: "spot-add-bot",
       title: t("lobby.addBotTitle"),
-      onClick: () => send({ type: "SetBot", seat, level: "Easy" }),
+      onClick: () => send({ type: "SetBot", seat, level: "Medium" }),
     }, t("lobby.addBot"));
     return el("div", { class: "lobby-spot is-empty" },
       dir,
